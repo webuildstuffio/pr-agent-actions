@@ -109,9 +109,9 @@ checkout `ref:` and references the action by local path
 repo's action archive (the codeload fetch 404s at a valid SHA;
 proven 2026-11-04). The packaging carries its own version note
 (the header comment in `jev/action.yml`, currently jev-action
-v1.3.0; packaging changes bump it, decision-logic changes do
+v1.3.1; packaging changes bump it, decision-logic changes do
 not). The step carries a
-version (`VERSION` in `jev_lib.py`, currently v2.4.0; the v1 to v2
+version (`VERSION` in `jev_lib.py`, currently v2.4.1; the v1 to v2
 jump marks the warrant gate plus the paths-only Layer 1, whose
 decisions are not comparable to v1 runs; v2.0.1 tokenizes dotted
 compound stems such as auth.service.ts; v2.1.0 folds the Codex
@@ -139,8 +139,12 @@ calls for; and the effort winner probability and margin are
 persisted in the marker so the abstention refit has data. The
 two post-route widenings proposed after recheck v3 were
 replay-rejected (see the VERSION comment in `jev_lib.py`) and
-are deliberately not in v2.4.0). Wirings stamp the version
-as a `# jev-tag v2.4.0` comment above the step and the sticky comment
+are deliberately not in v2.4.0; v2.4.1 is instrumentation only:
+the marker also persists the owner-decision, owner-mustdo and
+perf-risk winner probabilities, so the 0.90 owner bar and the
+0.70 perf bar become judgeable by a future recheck; no
+behaviour changes). Wirings stamp the version
+as a `# jev-tag v2.4.1` comment above the step and the sticky comment
 footer shows it. Mode is controlled per repo by the `JEV_TAG_MODE`
 repository variable (`dry-run` or `apply`; default `apply` when
 unset). Python 3 standard library only.

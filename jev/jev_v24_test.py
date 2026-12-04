@@ -179,8 +179,8 @@ def v24_tests():
     body2 = marker_body(state, d_deep_l2, [], [], True)
     check("Deep + L2 verdict line unchanged",
           "human deep review" not in body2.split("\n")[1])
-    check("sticky footer carries v2.4.0",
-          "jev-tag v2.4.0" in body)
+    check("sticky footer carries v2.4.1",
+          "jev-tag v2.4.1" in body)
 
     # --- effort margin instrumentation (P5 refit data)
     d_eff = decide(mk_bundle(), plain, mk_answers(

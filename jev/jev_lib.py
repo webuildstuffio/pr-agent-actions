@@ -115,7 +115,17 @@ SEC_MID = 0.40                # P(security) mid band
 # (6) miniscreen's zero-processing root cause was repo-side (its
 # qodo-review workflow was manually disabled) and is fixed by
 # re-enabling it, not by code here.
-VERSION = "2.4.0"
+# v2.4.1 = instrumentation only (2026-12-04): the marker now
+# also persists p_owner_decision, p_owner_mustdo and
+# p_perf_risk, the three winner probabilities decide() already
+# computed and discarded. The threshold audit found the 0.90
+# owner bar and the 0.70 perf bar structurally unauditable:
+# zero owner labels fired across 386 judged PRs and the
+# probabilities were recorded nowhere, so no recheck corpus
+# could ever judge either bar. Same additive, set-or-clear
+# persistence as the v2.4.0 effort pair; no threshold, label,
+# post, tier, level or sticky content changes.
+VERSION = "2.4.1"
 
 # Fleet label schema v4.2 generic set (53). Anything in a repo's live
 # label list NOT in this set counts as a repo specialty label.
@@ -404,8 +414,13 @@ def decide(bundle, l1, jev, prior=None):
     # --- owner labels (high threshold only)
     od = (answers.get("owner_decision") or {}).get("noul")
     om = (answers.get("owner_mustdo") or {}).get("noul")
-    d["p_owner_decision"] = od
-    d["p_owner_mustdo"] = om
+    # v2.4.1: normalized to float-or-None here (the perf_risk
+    # pattern below) so apply_decision can persist both in the
+    # marker; an unanswered or non-numeric answer records None,
+    # never a synthetic value. The bar logic below reads the raw
+    # locals and is unchanged.
+    d["p_owner_decision"] = od if isinstance(od, (int, float)) else None
+    d["p_owner_mustdo"] = om if isinstance(om, (int, float)) else None
     d["owner_labels"] = []
     if isinstance(od, (int, float)) and od >= OWNER_LABEL_MIN:
         d["owner_labels"].append("owner-decision")
