@@ -1,7 +1,11 @@
-# jev-action v1.3.0 (2026-11-21)
+# jev-action v1.3.1 (2026-12-04)
 #
 # Composite-action packaging of the Jev PR tagging step (jev-tag
-# v2.4.0 logic in jev_tag.py / jev_lib.py). v1.3.0 carries the
+# v2.4.1 logic in jev_tag.py / jev_lib.py). v1.3.1 carries the
+# v2.4.1 instrumentation bump (marker state gains additive
+# p_owner_decision / p_owner_mustdo / p_perf_risk fields; no
+# behaviour change); the packaging itself is unchanged from
+# v1.0.0. v1.3.0 carries the
 # v2.4.0 decision-logic bump (test-gap aim: behavior gate, Rust
 # *_tests paths, config/data file kinds; a fired Codex post now
 # warrants the security type; Deep + L1 verdict-line coherence;
@@ -34,6 +38,10 @@
 # v1.3.0: packaging unchanged, decision logic is jev-tag v2.4.0
 # (marker state gains additive effort_p / effort_margin fields;
 # the v1 marker format is unchanged).
+# v1.3.1: packaging unchanged, decision logic is jev-tag v2.4.1
+# (marker state gains additive p_owner_decision /
+# p_owner_mustdo / p_perf_risk fields; the v1 marker format is
+# unchanged).
 name: Jev PR tagging
 description: >-
   Layer 1 path rules plus one Jev Decisions API request label the

@@ -847,7 +847,7 @@ def v21_tests():
         print(("PASS " if cond else "FAIL ") + name)
         ok = ok and bool(cond)
 
-    check("version is 2.4.0", VERSION == "2.4.0")
+    check("version is 2.4.1", VERSION == "2.4.1")
     auth_hit = {"kind": "path", "match": "src/auth/login.ts",
                 "category": "auth", "critical": False}
     d_full = {"labels_desired": ["P1", "type:security"],

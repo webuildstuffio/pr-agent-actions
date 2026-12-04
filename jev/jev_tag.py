@@ -333,6 +333,21 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
         state["effort_margin"] = round(float(d["effort_margin"]), 3)
     else:
         state.pop("effort_margin", None)
+    # v2.4.1 additive marker fields: the owner-decision,
+    # owner-mustdo and perf-risk winner probabilities, persisted
+    # for the same reason as the effort pair above. The 0.90
+    # owner bar and the 0.70 perf bar act on these numbers, but
+    # while decide() discarded them no recheck corpus could
+    # judge either bar (threshold audit 2026-12-04: zero owner
+    # labels in 386 judged PRs, probabilities recorded nowhere).
+    # Same set-or-clear contract; the bars and every behaviour
+    # they drive are unchanged, and the fields live only in the
+    # hidden marker, never in the rendered sticky.
+    for key in ("p_owner_decision", "p_owner_mustdo", "p_perf_risk"):
+        if isinstance(d.get(key), (int, float)):
+            state[key] = round(float(d[key]), 3)
+        else:
+            state.pop(key, None)
     if d.get("wave_sibling"):
         state["wave_sibling"] = d["wave_sibling"]
     state["runs"] = int(state.get("runs") or 0) + 1
