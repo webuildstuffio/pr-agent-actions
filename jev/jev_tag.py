@@ -276,6 +276,14 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
         for c in comments)
     d["codex_posted_before"] = bool(state["codex_posted"]
                                     or already_mentioned)
+    # Standalone delivery dedupes on its OWN state, never on the
+    # legacy flag: a v2.1.0 marker has codex_posted=true from the
+    # in-sticky mention alone, which Codex ignores, so letting that
+    # flag suppress the standalone post silently dropped the
+    # security review for every PR escalated under v2.1.0
+    # (pr-agent-actions #2).
+    d["codex_standalone_before"] = bool(
+        state["codex_standalone_posted"] or already_mentioned)
     # v2.1.0: the trigger renders into the sticky below;
     # state["codex_posted"] in that sticky keeps it one-shot, and
     # a failed sticky write never persists the state, so the next
@@ -292,7 +300,7 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
     # unspent and the sticky renders without the section; if it
     # lands but the sticky then fails, the next run's dedupe scan
     # sees the standalone comment and never reposts it.
-    codex_now = bool(d["codex_post"] and not d["codex_posted_before"])
+    codex_now = bool(d["codex_post"] and not d["codex_standalone_before"])
     standalone_ok = False
     if codex_now:
         standalone_client = mention_gh if mention_gh is not None else gh

@@ -486,6 +486,27 @@ def apply_tests():
     out = apply_decision(gh, bundle, dict(d_sec))
     check("human mention dedupes the trigger",
           out["codex_posted_now"] is False)
+    # Regression (pr-agent-actions #2): a legacy v2.1.0 marker
+    # (codex_posted true from the in-sticky mention alone,
+    # codex_standalone_posted false, no standalone comment) must
+    # NOT suppress the standalone post.
+    legacy = {"pr_applied": [], "issue_applied": [],
+              "issue_number": None, "codex_posted": True,
+              "codex_standalone_posted": False, "runs": 2}
+    gh = FakeGh2(comments=[marker_comment(legacy)])
+    out = apply_decision(gh, bundle, dict(d_sec))
+    bodies = [(p.get("body") or "") for p in gh.comment_posts]
+    check("legacy v2.1.0 marker does not suppress standalone",
+          out["codex_posted_now"] is True
+          and out["codex_standalone_posted"] is True
+          and "@codex security review" in bodies)
+    # And the standalone-specific flag itself dedupes: no repost.
+    done = dict(legacy, codex_standalone_posted=True)
+    gh = FakeGh2(comments=[marker_comment(done)])
+    out = apply_decision(gh, bundle, dict(d_sec))
+    check("standalone flag dedupes the standalone post",
+          out["codex_posted_now"] is False
+          and out["codex_standalone_posted"] is False)
     print("APPLY-TEST " + ("OK" if ok else "FAILED"))
     return 0 if ok else 1
 
