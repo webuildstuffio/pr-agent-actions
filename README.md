@@ -74,7 +74,12 @@ repo instead of competing with them.
 
 ## How it works
 
-System diagram: the components and how they connect.
+Judgments live in the model, decisions live in code. Layer 1
+rules are rules, not judgments, and the diagram keeps them
+separate.
+
+System diagram: what is asked, what comes back, and what a
+decision can invoke.
 
 ```mermaid
 flowchart LR
@@ -82,25 +87,27 @@ flowchart LR
         W[qodo-review.yml<br/>Jev tagging job]
     end
     subgraph Actions[pr-agent-actions, this repo]
-        A[Composite action<br/>jev, pinned by full SHA]
-        R[Layer 1 rules]
-        D[decide: thresholds<br/>and guardrails]
+        R[Layer 1 rules<br/>path evidence, test gap<br/>RULES, not judgments]
+        Q[Job sheet<br/>19 questions, listed below]
+        D[decide: thresholds<br/>over the full distribution]
+        S[Sticky + hidden marker<br/>persists winner probabilities]
     end
     J[(Jev Decisions API<br/>typesafe/jev via OpenRouter)]
     G[(GitHub API)]
     C[Codex security review]
-    Q[Qodo pr-agent<br/>same workflow]
-    W -->|uses: pin| A
-    A --> R --> D
-    D -->|job sheet + state| J
-    J -->|probabilities| D
-    D -->|labels, sticky, check| G
-    D -->|standalone trigger| C
-    W --> Q
-    A -.->|new merge SHA becomes<br/>the next fleet pin| W
+    W -->|uses: full-SHA pin| Q
+    R -->|evidence as facts| Q
+    Q -->|main sheet + state| J
+    Q -->|security sheet + patch snippets| J
+    J -->|probabilities per question| D
+    D -->|labels| G
+    D -->|sticky create or update| S
+    D -->|post rule fires, once only| C
+    D -.->|wave already posted: suppress| C
+    S --> G
 ```
 
-PR flow: one pass, start to finish.
+One PR pass:
 
 ```mermaid
 flowchart TD
@@ -119,6 +126,52 @@ flowchart TD
     L --> I
     I --> M[Codex, Qodo and human review<br/>proceed in parallel]
 ```
+
+What Jev is asked, per PR. The main sheet asks 16 fixed
+questions: security_related, security_category, blast_radius,
+change_type, priority, theme, effort, owner_decision,
+owner_mustdo, codex_worth, secrets_in_text, low_risk,
+breakage_risk, changes_behavior, perf_risk, user_impact. Three
+more are added when they apply: issue_ready (a linked issue
+exists), specialty_labels (the repo has specialty labels),
+tests_cover_change (behavior and test files both changed). A
+second, dedicated call re-asks the four security questions
+(security_related, security_category, blast_radius,
+secrets_in_text) with targeted patch snippets in the state, and
+its answers govern the security decision.
+
+What the scores can invoke. Every threshold below is a
+constant in `core/decide.py`, except the specialty pair, which
+lives in `core/rules.py`.
+
+| Judgment | Threshold | What fires |
+|---|---|---|
+| security_related (P) | band high at 0.80, mid at 0.40 | The security band on the sticky; inputs below |
+| Security post rule | (Layer 1 hit, or P at 0.80, or P at 0.40 with blast_radius 4+) and concurrence P at 0.40; or any Layer 1 critical hit | One standalone `@codex security review` comment. Once only: the marker flag plus a comment scan dedupe it, and wave dedupe suppresses it if a same-wave PR already posted |
+| type:security warrant | Layer 1 hit, a human security label, secrets_in_text at 0.80, or P at 0.40 with the category agreeing, or a fired post | The type:security label |
+| owner_decision, owner_mustdo | 0.90 | owner-decision / owner-mustdo labels; ship tier becomes Owner must look, review level L4 |
+| priority | winning choice, clamped by repo tier | Priority label on the PR and the linked issue |
+| change_type | winner, second type at 0.30 | type:* labels (1 to 3) |
+| theme | 0.30 per theme | theme labels |
+| effort | 0.60 | effort label; winner probability and margin persist in the marker |
+| specialty_labels | 0.30, max 2 | Repo specialty labels |
+| perf_risk | 0.70 | Perf flag line on the sticky; the probability persists in the marker |
+| user_impact | 0.50 | Recorded in the decision; no label of its own |
+| breakage_risk (0 to 4 scale) | 4 on a high band, or 3+, drives tiers | Ship tier: Owner must look, Deep review required, Ship confidently (only at 0, with P(changes_behavior) under 0.40 and a low band), else Ship after standard review |
+| Review level, derived in code | L0 to L4 | Printed on the sticky. L2 floor when a Codex post fires, L3 floor when the @claude gate below would fire, L4 on owner look. Record-only: it routes nothing by itself |
+| @claude deep-review gate | breakage 3+, or 2 with blast 4+; and 400+ diff lines or 15+ files; flagship/active tier repos only; once per PR | Nothing today: scored and logged, never posted (record-only, daily budgets 2 per repo and 6 fleet in the constants). The one scored branch that does not invoke |
+
+Two things Jev does not invoke, to be clear: Codex's general
+review is Codex's own auto-review, not something Jev triggers,
+and there is no CI router: the ship tier and review level are
+printed on the sticky and change no CI behaviour.
+
+The hidden marker in the sticky persists, per PR: the labels
+applied to the PR and its issue, both Codex delivery flags,
+the run count, and the winner probabilities for effort (with
+margin), owner_decision, owner_mustdo and perf_risk. That
+persistence is what makes the 0.90 and 0.70 bars judgeable by
+the next recheck.
 
 ## Benchmarks
 
