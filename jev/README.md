@@ -175,6 +175,79 @@ figures; a hardline variant counts any unwarranted
 type:security stamp as an error). Latest full recheck: v7,
 Nov 26 to Dec 1, 168 PRs on v2.4.0, judged in full.
 
+### The top 3
+
+These three decide whether the product works. Everything
+else is tracked underneath them. Cadence for all three:
+measured at every judged recheck.
+
+**1. False positive rate, per judgment family**
+
+- What: how often Jev cries wolf, split by family so a noisy
+  family cannot hide inside a good average.
+- Formula: judged false positives / (true positives + false
+  positives), per family: labels, owner-decision,
+  security escalation.
+- Baseline (recheck v7): security stamps 11.9% headline,
+  86.9% hardline (84 stamps; the hardline gap is borderline
+  stamps on template-wave PRs, the known open problem).
+  Escalation 23.1% (3 of 13 fired, all borderline). Labels
+  overall: type accuracy 94.6% implies a low single-digit
+  error share, but a judged per-family FP rate was not
+  published for labels or owner-decision in v7.
+- Baseline for labels and owner-decision: set by recheck v8,
+  which publishes the FP rate per family explicitly.
+- Direction: down. Rule: a family whose FP rate rises two
+  rechecks running gets its threshold raised or its question
+  redesigned before anything else ships.
+
+**2. Security miss rate**
+
+- What: the dangerous direction. A false alarm costs a
+  review; a miss ships the hole.
+- Formula: should-have-escalated but did not / all
+  should-have-escalated, from the judged escalation 2x2.
+- Baseline (recheck v7): 9.1% (1 miss in 11 warranted). The
+  one miss was stamped and noted at P 0.21 but never posted.
+- Direction: toward zero, and it outranks precision. Rule:
+  any judged miss gets a named cause in the recheck report
+  (threshold, concurrence, dedupe, delivery) and a fix or an
+  accepted-risk note before the next release.
+
+**3. Calibration**
+
+- What: Jev's stated probability against what actually
+  happens. This is the whole reason the model returns a
+  distribution instead of a verdict: thresholds are only
+  honest if 0.80 means 0.80.
+- Formula: per judgment, group persisted probabilities into
+  bands (0.3 to 0.5, 0.5 to 0.7, 0.7 to 0.9, 0.9 and up) and
+  compare the band's mean stated probability with the
+  judged observed frequency.
+- Baseline: none exists. Before v2.4.1 the probabilities
+  were not persisted, so no band could be checked after the
+  fact. The v2.4.1 markers persist the owner, perf and
+  effort probabilities on every PR.
+- Baseline set by recheck v8, the first run that can compute
+  it. Direction: observed within 10 points of stated per
+  band; a band outside that gets its threshold moved to the
+  observed value, not argued with.
+
+### Supplementary
+
+Tracked at every recheck, reported, not headline.
+
+| Metric | Definition | Latest value |
+|---|---|---|
+| Ship-tier accuracy | Correct tier / judged PRs (guardrail: tiers route human attention) | 99.4% (167/168, v7); the one error an over-call, 0 under-calls |
+| Strict accuracy | Full label set matches the judged set exactly | 91.1% headline, 54.8% hardline (v7) |
+| Escalation precision | Genuinely security-relevant escalations / all escalations | 76.9% (10/13, v7) |
+| Owner noise rate | Jev-applied owner labels later removed or overridden / all owner labels applied. The concrete face of the FP rate | Not yet measured; owner labels are rare (2 owner-tier PRs in v7). Recheck v8 diffs the marker's applied set against live labels |
+| Effort accuracy | Correct effort class / answered PRs | 99.2% strict on 121 answered (v7); 28.0% abstained under the 0.60 bar |
+| Test-gap precision | Correct test-gap flags / all flags | 80.0% (32/40, v7), up from 52.4% in v6 |
+| Cost per processed PR | (Decisions API spend + Jev job CI minutes) / PRs processed | Model spend about $0.0004 per PR (two calls at the per-call price measured in recheck v3); CI minutes ride inside the existing review workflow and are not split out |
+| Coverage | Eligible PRs Jev actually judged / all eligible PRs. Adoption context, not success | 93.9% (v7); 96.1% in the Dec 10 week excluding docs-only and dependabot |
+
 ### Definitions
 
 - False positive: Jev fired (a label, an escalation, a flag)
@@ -189,35 +262,14 @@ Nov 26 to Dec 1, 168 PRs on v2.4.0, judged in full.
   judged set exactly. Ship-tier accuracy: only the tier
   (ship, standard, deep, owner) has to match.
 
-### Headline metrics
-
-| Metric | Definition | Latest value | Status |
-|---|---|---|---|
-| Judgment accuracy, strict | Exact-set matches / judged PRs | 91.1% headline, 54.8% hardline (v7, 168 PRs) | Measured every recheck |
-| Ship-tier accuracy | Correct tier / judged PRs | 99.4% (167/168, v7); the one error was an over-call, 0 under-calls | Measured every recheck |
-| Security label FP rate | Unwarranted type:security stamps / all stamps | 11.9% headline, 86.9% hardline (84 stamps, v7). The hardline gap is mostly borderline stamps on template-wave PRs | Measured; the hardline gap is the known open problem |
-| Escalation precision | Genuinely security-relevant escalations / all escalations | 76.9% (10/13, v7); all 3 false escalations borderline | Measured; small denominators (13 escalations) |
-| Escalation miss rate | Should-have-escalated but did not / all should-have-escalated | 9.1% (1/11, v7): one PR stamped and noted at P 0.21 but never posted | Measured; small denominators |
-| Type accuracy | Correct primary type / judged PRs | 94.6% (v7); priority 99.4%, themes 100%, specialty 100% | Measured every recheck |
-| Test-gap precision | Correct test-gap flags / all flags | 80.0% (32/40, v7), up from 52.4% in v6 | Measured every recheck |
-| Effort accuracy | Correct effort class / answered PRs | 99.2% strict on the 121 answered (v7); 28.0% abstained under the 0.60 bar | Measured; abstention rate is the other half of this metric |
-| Owner noise rate | Jev-applied owner labels later removed or overridden / all owner labels applied | Not yet measured. Owner labels fire at a 0.90 bar and are rare (2 owner-tier PRs in v7), so the corpus builds slowly | Recheck v8 method: diff the marker's applied set against the PR's live labels at recheck time; a removed owner label counts as an override |
-| Calibration | Observed frequency per stated-probability band, per judgment | Not yet measured. Before v2.4.1 the probabilities were not persisted anywhere, so no band could be checked after the fact | v2.4.1 markers persist the owner, perf and effort probabilities; recheck v8 computes observed frequency per band from them |
-| Triage time saved | Minutes of human triage a PR no longer needs, times PRs processed | Not yet measured | Method: sample merged PRs, compare time from open to first human triage action with and without a Jev verdict present; report the median delta |
-| Cost per processed PR | (Decisions API spend + Jev job CI minutes) / PRs processed | Model spend about $0.0004 per PR: two calls at the per-call price measured in recheck v3 (about $0.00019). CI minutes ride inside the existing review workflow | Model cost measured; CI share is inside the shared review job and is not split out |
-
 ### Operations (context, not product success)
 
-- Coverage: 93.9% of new PRs judged in v7; 96.1% in the
-  Dec 10 week excluding docs-only and dependabot (537 PRs
-  created, 418 processed). Coverage says Jev showed up, not
-  that it was right.
 - Reliability: 100% of eligible PRs got a non-degraded pass
   in every recheck since Nov 11 (87.7% at baseline).
 - Escalation delivery: every fired escalation posted and
-  completed in v7 (13/13) and the Dec 10 week (70/70). This
-  was the v2.1-era failure and is plumbing now, not a
-  headline.
+  completed in v7 (13/13) and the Dec 10 week (70/70, of 537
+  PRs created and 418 processed). This was the v2.1-era
+  failure and is plumbing now, not a headline.
 
 Sources: the recheck v3 to v7 REPORT.md files and the Dec 10
 weekly review-stack audit, in the fleet's recheck archive.
