@@ -14,7 +14,6 @@ import urllib.request
 
 from core.questions import QUESTIONS
 
-
 JEV_URL = "https://openrouter.ai/api/alpha/decisions"
 JEV_MODEL = os.environ.get("JEV_MODEL", "typesafe/jev-1.14")
 

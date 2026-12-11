@@ -9,43 +9,10 @@ Python 3 standard library only."""
 import urllib.parse
 from datetime import datetime, timedelta
 
-from transport.api import GhError
 from core.decide import pick_wave_leader
-from output.sticky import find_marker
+from output.sticky import find_marker, standalone_delivered
 
-
-def standalone_delivered(comments, state):
-    """True when the sibling's escalation was DELIVERABLE: its
-    marker claims the post, and the standalone trigger comment
-    itself is human-authored. A bot-authored standalone sets the
-    same marker flags but triggers nothing (Codex ignores bot
-    mentions), so a bot-posted sibling must never suppress a
-    later sibling whose post would actually land."""
-    if not (state.get("codex_posted") or state.get("codex_standalone_posted")):
-        return False
-    for c in comments or []:
-        if (c.get("body") or "").strip() != "@codex security review":
-            continue
-        author = (c.get("user") or {}).get("login") or ""
-        if author and not author.endswith("[bot]"):
-            return True
-    return False
-
-
-def trigger_author(comments):
-    """Author of the existing standalone trigger comment, or
-    None. The delivery identity for an earlier request comes
-    from THIS comment, never from the current run's credential:
-    a human trigger posted before the PAT reached a repo is
-    delivered even when today's run has no PAT, and a bot
-    trigger stays undelivered even after a PAT arrives."""
-    for c in comments or []:
-        if (c.get("body") or "").strip() != "@codex security review":
-            continue
-        author = (c.get("user") or {}).get("login") or ""
-        if author:
-            return author
-    return None
+from transport.api import GhError
 
 
 def find_wave_leader(gh, bundle, mention_login=None):

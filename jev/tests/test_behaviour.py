@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Offline self-test for jev_tag.py (no network, no keys).
-
-Run: python3 jev_tag_test.py — exits non-zero on any FAIL.
+"""Main behaviour suite (no network, no keys): thresholds,
+labels, escalation, sticky. Run: python3 jev/tests/test_behaviour.py,
+exits non-zero on any FAIL.
 """
 
 import os as _os
@@ -23,7 +23,10 @@ from core.decide import (
     plan_labels,
 )
 from core.questions import (
+    STATE_BUDGET,
     build_questions,
+    build_security_state,
+    build_state,
     security_questions,
 )
 from core.rules import (
@@ -31,31 +34,21 @@ from core.rules import (
     layer1,
     repo_specialties,
 )
-from core.questions import (
-    STATE_BUDGET,
-    build_security_state,
-    build_state,
-)
-from transport.api import (
-    JevError,
-    call_jev,
+from output.apply import apply_decision
+from output.sticky import (
+    claude_escalation_comment,
+    codex_section,
+    find_marker,
+    marker_body,
+    match_user_facing_label,
 )
 from transport.api import (
     Gh,
     GhError,
+    JevError,
+    call_jev,
 )
-from output.sticky import find_marker
-from output.sticky import (
-    codex_focus,
-    escalation_comment,
-    escalation_section,
-    marker_body,
-    match_user_facing_label,
-)
-from run import (
-    apply_decision,
-    parse_linked_issue,
-)
+from transport.fetch import parse_linked_issue
 
 
 def self_test():
@@ -1072,7 +1065,7 @@ def v2_tests():
             blast_radius={"type": "score", "score": 4.2},
         ),
     )
-    esc_text = escalation_comment(d)
+    esc_text = claude_escalation_comment(d)
     check(
         "escalation fires at the high bar",
         d["escalation"]["would_fire"] is True
@@ -1142,19 +1135,6 @@ def v2_tests():
             perf_risk={"type": "noul", "noul": 0.8},
         ),
     )
-    body = codex_focus(d)
-    check(
-        "codex focus trigger verbatim on line 1",
-        body.splitlines()[0] == "@codex security review",
-    )
-    check(
-        "codex focus carries the specifics",
-        "area: auth" in body
-        and "P 0.93" in body
-        and "blast radius 4 of 5" in body
-        and "src/auth/login.ts" in body
-        and "Performance risk" in body,
-    )
     l1_evil = layer1(
         {
             "files": [
@@ -1169,11 +1149,6 @@ def v2_tests():
         mk_bundle(),
         l1_evil,
         mk_answers(security_related={"type": "noul", "noul": 0.93}),
-    )
-    body = codex_focus(d)
-    check(
-        "codex focus escapes crafted paths",
-        "- Files of concern: `src/auth/@someuser.ts`" in body,
     )
 
     # --- marker body restyle
@@ -1418,7 +1393,7 @@ def v21_tests():
         print(("PASS " if cond else "FAIL ") + name)
         ok = ok and bool(cond)
 
-    check("version is 2.6.0", VERSION == "2.6.0")
+    check("version is 2.6.1", VERSION == "2.6.1")
     auth_hit = {
         "kind": "path",
         "match": "src/auth/login.ts",
@@ -1461,7 +1436,7 @@ def v21_tests():
         }
 
     # --- the section itself
-    section = escalation_section(d_full)
+    section = codex_section(d_full)
     text = "\n".join(section)
     check("section trigger is an exact line", "@codex security review" in section)
     check(
@@ -1492,7 +1467,7 @@ def v21_tests():
             ],
         },
     }
-    section = escalation_section(d_evil)
+    section = codex_section(d_evil)
     text = "\n".join(section)
     check(
         "hostile values mint no second trigger line",
