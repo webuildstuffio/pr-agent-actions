@@ -161,43 +161,75 @@ the next recheck.
 
 ## Benchmarks
 
-Judged rechecks: every processed PR in the window re-scored
-against its final human-reviewed state. Sources are the fleet's
-own recheck reports, named under the table.
+Product metrics first. A metric counts as product success
+only if getting it wrong hurts a human: a wrong label wastes
+a reviewer's trust, a missed escalation ships a security
+hole, a noisy owner label interrupts the one person whose
+attention is scarcest.
 
-| Window | Jev | Coverage | Reliability | Judged accuracy | Codex delivery |
-|---|---|---|---|---|---|
-| Baseline, to Nov 6 | v2.1.0 | 94.9% | 87.7% | 89.2% (186) | 0/137 |
-| Nov 11 | v2.1.0 | 95.9% | 100% | 73.0% (400) | 0/396 |
-| Recheck v3, Nov 14 | v2.2.0 | 87.8% | 100% | 77.3% (141) | 13/53 |
-| Recheck v4, Nov 14 | v2.3.0 | 95.3% | 100% | 98.3% (58) | 2/2 |
-| Recheck v5, Nov 17 | v2.3.0 | 93.4% | 100% | 82.9% (211) | 23/23 |
-| Recheck v6, Nov 26 | v2.4.0 | 97.3% | 100% | 81.7% (218) | 8/9 |
-| Recheck v7, Nov 30 | v2.4.0 | 93.9% | 100% | 91.1% (168) | 13/13 |
-| Week of Dec 10 | v2.4.1 | 96.1% excl. docs-only and dependabot | 100% | n/a | 70/70 |
+How the numbers are produced: a judged recheck. Every
+processed PR in a window is re-scored by judges against its
+final human-reviewed state, under a standing rubric
+(borderline cases resolve in Jev's favour for the headline
+figures; a hardline variant counts any unwarranted
+type:security stamp as an error). Latest full recheck: v7,
+Nov 26 to Dec 1, 168 PRs on v2.4.0, judged in full.
 
-Sources: jev-plan-2026-11-06/PLAN.md;
-jev-quality-recheck-2026-11-11 metrics;
-jev-recheck-v3 to v7 REPORT.md files; the Dec 10 weekly
-review-stack audit (537 PRs created, 418 processed).
+### Definitions
 
-What the trend says:
+- False positive: Jev fired (a label, an escalation, a flag)
+  and the judges say it should not have.
+- False negative: Jev did not fire and the judges say it
+  should have. For security this is the miss that matters.
+- Precision: of everything Jev fired, the share that was
+  right. FP rate is 1 minus precision.
+- Calibration: when Jev says 0.80, does the thing happen
+  about 80% of the time? Checked per probability band.
+- Strict accuracy: the full applied label set matches the
+  judged set exactly. Ship-tier accuracy: only the tier
+  (ship, standard, deep, owner) has to match.
 
-- Reliability is a solved problem: 87.7% to a sustained 100%
-  since the retry-plus-abstain release.
-- The early Codex zeros were delivery, not judgment: wrong
-  comment shape, wrong author. Fixed, and holding at 100% of
-  escalations since.
-- Accuracy dips (v3, v6) were traced to named failure classes
-  and fixed or replay-rejected with numbers.
+### Headline metrics
+
+| Metric | Definition | Latest value | Status |
+|---|---|---|---|
+| Judgment accuracy, strict | Exact-set matches / judged PRs | 91.1% headline, 54.8% hardline (v7, 168 PRs) | Measured every recheck |
+| Ship-tier accuracy | Correct tier / judged PRs | 99.4% (167/168, v7); the one error was an over-call, 0 under-calls | Measured every recheck |
+| Security label FP rate | Unwarranted type:security stamps / all stamps | 11.9% headline, 86.9% hardline (84 stamps, v7). The hardline gap is mostly borderline stamps on template-wave PRs | Measured; the hardline gap is the known open problem |
+| Escalation precision | Genuinely security-relevant escalations / all escalations | 76.9% (10/13, v7); all 3 false escalations borderline | Measured; small denominators (13 escalations) |
+| Escalation miss rate | Should-have-escalated but did not / all should-have-escalated | 9.1% (1/11, v7): one PR stamped and noted at P 0.21 but never posted | Measured; small denominators |
+| Type accuracy | Correct primary type / judged PRs | 94.6% (v7); priority 99.4%, themes 100%, specialty 100% | Measured every recheck |
+| Test-gap precision | Correct test-gap flags / all flags | 80.0% (32/40, v7), up from 52.4% in v6 | Measured every recheck |
+| Effort accuracy | Correct effort class / answered PRs | 99.2% strict on the 121 answered (v7); 28.0% abstained under the 0.60 bar | Measured; abstention rate is the other half of this metric |
+| Owner noise rate | Jev-applied owner labels later removed or overridden / all owner labels applied | Not yet measured. Owner labels fire at a 0.90 bar and are rare (2 owner-tier PRs in v7), so the corpus builds slowly | Recheck v8 method: diff the marker's applied set against the PR's live labels at recheck time; a removed owner label counts as an override |
+| Calibration | Observed frequency per stated-probability band, per judgment | Not yet measured. Before v2.4.1 the probabilities were not persisted anywhere, so no band could be checked after the fact | v2.4.1 markers persist the owner, perf and effort probabilities; recheck v8 computes observed frequency per band from them |
+| Triage time saved | Minutes of human triage a PR no longer needs, times PRs processed | Not yet measured | Method: sample merged PRs, compare time from open to first human triage action with and without a Jev verdict present; report the median delta |
+| Cost per processed PR | (Decisions API spend + Jev job CI minutes) / PRs processed | Model spend about $0.0004 per PR: two calls at the per-call price measured in recheck v3 (about $0.00019). CI minutes ride inside the existing review workflow | Model cost measured; CI share is inside the shared review job and is not split out |
+
+### Operations (context, not product success)
+
+- Coverage: 93.9% of new PRs judged in v7; 96.1% in the
+  Dec 10 week excluding docs-only and dependabot (537 PRs
+  created, 418 processed). Coverage says Jev showed up, not
+  that it was right.
+- Reliability: 100% of eligible PRs got a non-degraded pass
+  in every recheck since Nov 11 (87.7% at baseline).
+- Escalation delivery: every fired escalation posted and
+  completed in v7 (13/13) and the Dec 10 week (70/70). This
+  was the v2.1-era failure and is plumbing now, not a
+  headline.
+
+Sources: the recheck v3 to v7 REPORT.md files and the Dec 10
+weekly review-stack audit, in the fleet's recheck archive.
 
 ## How it helps
 
 - Every PR arrives pre-triaged: labels, a verdict-first sticky,
   a ship tier and a review level, in about a minute.
-- Security escalations actually land: 70 of 70 delivered in the
-  Dec 10 week, each a standalone Codex review on the PRs the
-  rules and the model agreed were risky.
+- Security attention goes to the PRs that earned it: at v7
+  precision, about 3 of 4 escalations were genuinely
+  security-relevant, and 10 of 11 warranted escalations
+  fired.
 - Consistency across 44 repos: one schema, one decision
   function, one pin. A fix ships once and rolls out by SHA.
 - Cost stays boring: the Jev job runs inside the existing
@@ -209,15 +241,24 @@ What the trend says:
 
 ## What is next
 
-- Recheck v8 will score the owner (0.90) and perf (0.70) bars
-  for the first time, using the probabilities v2.4.1 started
-  persisting. The bars get refit or confirmed on that data.
+- Recheck v8 measures the two headline metrics that are
+  still open: calibration per probability band and the
+  owner noise rate, both from the probabilities and applied
+  sets the v2.4.1 markers persist. The owner (0.90) and perf
+  (0.70) bars get refit or confirmed on the same data.
 - Effort abstention: fit a distribution-shape policy on the
   persisted winner probability and margin, instead of a single
   cut.
 - Wave dedupe keys on normalized title plus identical file
   paths. It works and it is crude; a model-side wave signal
   would be a better input.
+- Already filed from a parallel review of this codebase, and
+  deliberately not duplicated here: validate Decisions
+  answers at the transport boundary (issue 13 in this repo),
+  typed data contracts plus a CI gate (issue 14), and fuzz
+  coverage for the sticky and Codex state parsers (issue 15).
+  A simplification epic from the same review is expected;
+  the language stays Python by settled decision.
 
 ## Appendix: the code, file by file
 
