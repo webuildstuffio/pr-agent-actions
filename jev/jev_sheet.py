@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""The Jev job sheet for jev_tag.py: the fixed QUESTIONS, the
-per-PR build_questions() (linked-issue and specialty additions),
-and the dedicated security call's subset. Split out of jev_lib.py
-in v2.2.0 (file-length limit); jev_lib re-exports everything
-here. Python 3 standard library only."""
+"""The Jev job sheet: the questions the model answers.
+
+Purpose: the fixed QUESTIONS set, the per-PR build_questions()
+(linked-issue and specialty additions), and security_questions(),
+the subset for the dedicated security call.
+Inputs: the state bundle from jev_state.
+Outputs: question dicts in the Decisions API sheet format.
+Pipeline: defines what Jev is asked; probabilities come back
+through jev_call and are judged by jev_lib.decide().
+Python 3 standard library only."""
 
 from jev_layer1 import repo_specialties, test_gap
 
@@ -173,24 +178,30 @@ def build_questions(bundle):
         }
     catalog = repo_specialties(bundle.get("repo_labels"))
     if catalog:
-        criteria = {name: (desc or "Repo-specific label")
-                    for name, desc in sorted(catalog.items())}
+        criteria = {
+            name: (desc or "Repo-specific label")
+            for name, desc in sorted(catalog.items())
+        }
         criteria["none"] = "No repo specialty label fits this change"
         questions["specialty_labels"] = {
             "type": "choice",
-            "instructions": ("Which of this repository's specialty "
-                             "labels best fit this pull request? Pick "
-                             "from the listed labels only; pick none "
-                             "if no specialty label clearly applies."),
+            "instructions": (
+                "Which of this repository's specialty "
+                "labels best fit this pull request? Pick "
+                "from the listed labels only; pick none "
+                "if no specialty label clearly applies."
+            ),
             "criteria": criteria,
         }
     return questions
 
 
-SECURITY_QUESTION_KEYS = ("security_related", "security_category",
-                          "blast_radius", "secrets_in_text")
-SNIPPET_TOTAL_BUDGET = 8000   # bytes of patch text, security call
-SNIPPET_PER_FILE = 2000       # bytes per file
+SECURITY_QUESTION_KEYS = (
+    "security_related",
+    "security_category",
+    "blast_radius",
+    "secrets_in_text",
+)
 
 
 def security_questions(bundle):

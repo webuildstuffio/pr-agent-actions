@@ -1,47 +1,16 @@
-# jev-action v1.3.1 (2026-12-04)
+# jev-action v1.4.0 (2026-12-11)
 #
 # Composite-action packaging of the Jev PR tagging step (jev-tag
-# v2.4.1 logic in jev_tag.py / jev_lib.py). v1.3.1 carries the
-# v2.4.1 instrumentation bump (marker state gains additive
-# p_owner_decision / p_owner_mustdo / p_perf_risk fields; no
-# behaviour change); the packaging itself is unchanged from
-# v1.0.0. v1.3.0 carries the
-# v2.4.0 decision-logic bump (test-gap aim: behavior gate, Rust
-# *_tests paths, config/data file kinds; a fired Codex post now
-# warrants the security type; Deep + L1 verdict-line coherence;
-# effort distribution persisted in the marker); the packaging
-# itself is unchanged from v1.0.0. v1.2.0 carried the
-# v2.3.0 decision-logic bump (wave dedupe for escalation posting,
-# Risk to ship tier + review levels L0-L4 record-only, test-gap
-# signal, sticky verdict redesign); the packaging itself is
-# unchanged from v1.0.0. v1.1.0 carried the
-# v2.2.0 decision-logic bump (retry + abstain, docs-only gate,
-# Layer 1 refinement, standalone Codex comment, dedicated security
-# call with escalation concurrence). Replaces the
-# v2.x raw.githubusercontent curl + SHA256 digest load: when
-# pr-agent-settings went private, that unauthenticated fetch began
-# returning 404 and the step's fail-open design absorbed it
-# silently, so Jev processed nothing fleet-wide from 2026-11-01
-# 16:41Z until this fix (pr-agent-settings#42). Wired repos now
-# load this action with `uses:` at a full 40-char commit SHA,
-# served to the job's own GITHUB_TOKEN under this repo's
-# organization Actions access level; the full-SHA pin is the
-# integrity mechanism, so the runtime digest check is retired.
-# Version history: v1.0.0 initial packaging, no decision-logic
-# change; sticky marker format and label logic identical to
-# jev-tag v2.1.0. v1.1.0: packaging unchanged, decision logic is
-# jev-tag v2.2.0 (marker state gains one additive field,
-# codex_standalone_posted; the v1 marker format is unchanged).
-# v1.2.0: packaging unchanged, decision logic is jev-tag v2.3.0
-# (marker state gains additive ship_tier / review_level /
-# wave_sibling fields; the v1 marker format is unchanged).
-# v1.3.0: packaging unchanged, decision logic is jev-tag v2.4.0
-# (marker state gains additive effort_p / effort_margin fields;
-# the v1 marker format is unchanged).
-# v1.3.1: packaging unchanged, decision logic is jev-tag v2.4.1
-# (marker state gains additive p_owner_decision /
-# p_owner_mustdo / p_perf_risk fields; the v1 marker format is
-# unchanged).
+# v2.5.0 logic). Wired repos load this action with `uses:` at a
+# full 40-char commit SHA, served to the job's own GITHUB_TOKEN
+# under this repo's organization Actions access level; the
+# full-SHA pin is the integrity mechanism.
+#
+# v1.4.0 carries jev-tag v2.5.0: the standalone-Codex dedupe fix
+# from PR #8 (it landed on main without a version bump) plus a
+# no-behaviour-change cleanup. Packaging is unchanged from
+# v1.0.0. Earlier packaging and logic history: docs/INDEX.md
+# and jev/README.md (Version history).
 name: Jev PR tagging
 description: >-
   Layer 1 path rules plus one Jev Decisions API request label the

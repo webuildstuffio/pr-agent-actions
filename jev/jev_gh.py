@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""GitHub API client for jev_tag.py: Gh + GhError. Split out
-of jev_tag.py in v2.3.0 (file-length limit); jev_tag re-exports
-both. Python 3 standard library only."""
+"""GitHub API client for the Jev step.
+
+Purpose: the small REST client (Gh, GhError) every module uses to
+read PR state and write labels and comments.
+Inputs: a token and an API base URL.
+Outputs: decoded JSON responses; raises GhError on HTTP errors.
+Pipeline: transport layer only, used by jev_tag and jev_wave.
+Python 3 standard library only."""
 
 import json
 import urllib.error
@@ -16,10 +21,13 @@ class GhError(Exception):
 
 
 class Gh:
+    """Minimal GitHub REST client: get/post/patch with JSON."""
+
     def __init__(self, token):
         self.token = token
 
     def call(self, method, path, body=None, ok_missing=False):
+        """One API call; returns decoded JSON (or raw text)."""
         url = path if path.startswith("http") else GH_API + path
         data = None
         headers = {
@@ -32,8 +40,7 @@ class Gh:
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=data, headers=headers,
-                                     method=method)
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- req targets the hardcoded https GH_API constant; only the API path suffix varies
             with urllib.request.urlopen(req, timeout=30) as resp:
@@ -60,5 +67,3 @@ class Gh:
             if len(chunk) < 100:
                 break
         return out
-
-

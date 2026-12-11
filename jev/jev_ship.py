@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Ship tier, review levels, and wave dedupe for jev_tag.py
-(v2.3.0). Split out of jev_lib.py at creation (file-length
-limit); jev_lib re-exports everything here. Pure functions
-only: no I/O, so the tier geometry and the wave grouping are
-unit-testable offline. Python 3 standard library only."""
+"""Ship tiers, review levels, and wave grouping (pure logic).
+
+Purpose: derive the record-only ship tier and review level L0-L4
+from the decision, and group same-wave PRs so a repeated escalation
+posts once. Pure functions only: no I/O, so the tier geometry and
+wave grouping are unit-testable offline.
+Inputs: decision fields, PR titles, file paths, timestamps.
+Outputs: tier, level, and wave leader choices.
+Pipeline: called by jev_lib.decide() and jev_wave.
+Python 3 standard library only."""
 
 import re
 from datetime import datetime, timezone
@@ -32,13 +37,20 @@ L3_BUDGET_FLEET_DAY = 6
 
 def l3_budget_ok(repo_today, fleet_today):
     """True when one more L3 post fits the daily budget."""
-    return (repo_today < L3_BUDGET_REPO_DAY
-            and fleet_today < L3_BUDGET_FLEET_DAY)
+    return repo_today < L3_BUDGET_REPO_DAY and fleet_today < L3_BUDGET_FLEET_DAY
 
 
-def ship_tier_and_level(brk, p_changes_behavior, band, critical,
-                        owner_labels, sec_type_warranted, codex_post,
-                        escalation_would_fire, deep_risk=False):
+def ship_tier_and_level(
+    brk,
+    p_changes_behavior,
+    band,
+    critical,
+    owner_labels,
+    sec_type_warranted,
+    codex_post,
+    escalation_would_fire,
+    deep_risk=False,
+):
     """(ship_tier, review_level) from the decide() inputs.
 
     Owner must look: an owner label applied, a Layer 1 critical
@@ -49,17 +61,19 @@ def ship_tier_and_level(brk, p_changes_behavior, band, critical,
     other case, including answer sets with no breakage score,
     is Ship after standard review: that is today's default for
     every PR, so the fallback cannot under-review anything."""
-    owner_look = bool(owner_labels or critical
-                      or (brk == 4 and band == "high"))
-    deep = bool(codex_post or deep_risk
-                or (brk is not None and brk >= 3))
+    owner_look = bool(owner_labels or critical or (brk == 4 and band == "high"))
+    deep = bool(codex_post or deep_risk or (brk is not None and brk >= 3))
     if owner_look:
         tier = SHIP_OWNER
     elif deep:
         tier = SHIP_DEEP
-    elif (brk == 0 and p_changes_behavior is not None
-            and p_changes_behavior < 0.40 and band == "low"
-            and not critical):
+    elif (
+        brk == 0
+        and p_changes_behavior is not None
+        and p_changes_behavior < 0.40
+        and band == "low"
+        and not critical
+    ):
         tier = SHIP_CONFIDENTLY
     else:
         tier = SHIP_STANDARD
@@ -77,28 +91,32 @@ def ship_tier_and_level(brk, p_changes_behavior, band, critical,
 
 # ---------------------------------------------------------- Wave dedupe
 
+
 def normalize_title(title):
     """Wave-family title key: case/punctuation-insensitive."""
-    return re.sub(r"\s+", " ", re.sub(
-        r"[^a-z0-9]+", " ", (title or "").lower())).strip()
+    return re.sub(
+        r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (title or "").lower())
+    ).strip()
 
 
 def wave_key(title, paths):
+    """Grouping key for wave dedupe: normalized title + sorted paths."""
     return (normalize_title(title), tuple(sorted(paths or [])))
 
 
 def _parse_ts(text):
+    """Parse an ISO timestamp to aware UTC, or None."""
     if not text:
         return None
     try:
-        return datetime.fromisoformat(
-            str(text).replace("Z", "+00:00")).astimezone(timezone.utc)
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).astimezone(
+            timezone.utc
+        )
     except ValueError:
         return None
 
 
-def pick_wave_leader(candidates, self_ref, title, paths,
-                     created_at, window_hours=24):
+def pick_wave_leader(candidates, self_ref, title, paths, created_at, window_hours=24):
     """The earliest already-posted wave sibling, or None.
 
     `candidates` are plain dicts {repo, number, title, paths,
@@ -117,8 +135,7 @@ def pick_wave_leader(candidates, self_ref, title, paths,
     best = None
     for c in candidates or []:
         ref = (c.get("repo"), c.get("number"))
-        if ref == self_ref or ref[0] == self_ref[0] \
-                or not c.get("posted"):
+        if ref == self_ref or ref[0] == self_ref[0] or not c.get("posted"):
             continue
         if wave_key(c.get("title"), c.get("paths")) != key:
             continue
@@ -132,8 +149,7 @@ def pick_wave_leader(candidates, self_ref, title, paths,
             continue
         rank = (t, str(ref[0]), ref[1] or 0)
         if best is None or rank < best[0]:
-            best = (rank, {"repo": c.get("repo"),
-                           "number": c.get("number")})
+            best = (rank, {"repo": c.get("repo"), "number": c.get("number")})
     return best[1] if best else None
 
 
