@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Marker + Codex-state parsing for jev_tag.py: the jev-tag
-marker comment (human-veto and one-shot state) and Codex's
-review-state comment. Split out of jev_tag.py in v2.3.0
-(file-length limit); jev_tag re-exports everything here.
+"""The hidden marker comment and Codex state parsing.
+
+Purpose: read and write the jev-tag marker comment that carries
+one-shot state (human vetoes, delivery flags, persisted winner
+probabilities) across runs, and parse Codex's review-state comment.
+Inputs: PR comment bodies.
+Outputs: parsed marker state dicts.
+Pipeline: read before deciding, written back with the sticky.
 Python 3 standard library only."""
 
 import json
@@ -29,10 +33,14 @@ def find_marker(comments, extra_authors=()):
                 return c, json.loads(m.group(1))
             except ValueError:
                 continue
-    return None, {"pr_applied": [], "issue_applied": [],
-                  "issue_number": None, "codex_posted": False,
-                  "codex_standalone_posted": False,
-                  "runs": 0}
+    return None, {
+        "pr_applied": [],
+        "issue_applied": [],
+        "issue_number": None,
+        "codex_posted": False,
+        "codex_standalone_posted": False,
+        "runs": 0,
+    }
 
 
 def codex_security_state(comments):
@@ -44,8 +52,7 @@ def codex_security_state(comments):
     Defensive: any shape surprise reads as unreadable, never
     as a state."""
     for c in reversed(comments or []):
-        if ((c.get("user") or {}).get("login")
-                != "chatgpt-codex-connector[bot]"):
+        if (c.get("user") or {}).get("login") != "chatgpt-codex-connector[bot]":
             continue
         body = c.get("body") or ""
         if "codex-review-state" not in body:
@@ -94,5 +101,3 @@ def codex_security_state(comments):
         elif isinstance(sr, str) and sr:
             return sr
     return None
-
-

@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""The Decisions API call for jev_tag.py: endpoint constants,
-JevError, and call_jev with its v2.2.0 retry/backoff. Split out
-of jev_lib.py in v2.3.0 (file-length limit); jev_lib re-exports
-everything here. Python 3 standard library only."""
+"""The Jev Decisions API call.
+
+Purpose: POST one job sheet to the Jev model (typesafe/jev via the
+OpenRouter Decisions API) and return the parsed probabilities.
+Inputs: a questions dict and a state dict built by jev_state.
+Outputs: the decoded response dict; raises JevError on failure.
+Pipeline: called by jev_tag after state assembly, once for the main
+sheet and once for the dedicated security sheet. Retries with
+backoff (v2.2.0); the caller abstains when every attempt fails.
+Python 3 standard library only."""
 
 import json
 import os
@@ -21,16 +27,15 @@ class JevError(Exception):
     pass
 
 
-JEV_ATTEMPTS = 3              # total attempts per call (v2.2.0 retry)
-JEV_TIMEOUT = 20              # seconds per attempt (was: one 90s try)
-JEV_BACKOFF = 2.0             # base seconds; doubles per retry
+JEV_ATTEMPTS = 3  # total attempts per call (v2.2.0 retry)
+JEV_TIMEOUT = 20  # seconds per attempt (was: one 90s try)
+JEV_BACKOFF = 2.0  # base seconds; doubles per retry
 
 
 def _call_jev_once(state, api_key, questions, timeout):
     """A single Decisions API attempt. Raises JevError on any
     HTTP, network, or malformed-response failure."""
-    payload = {"model": JEV_MODEL, "state": state,
-               "questions": questions or QUESTIONS}
+    payload = {"model": JEV_MODEL, "state": state, "questions": questions or QUESTIONS}
     req = urllib.request.Request(
         JEV_URL,
         data=json.dumps(payload).encode("utf-8"),
@@ -39,7 +44,8 @@ def _call_jev_once(state, api_key, questions, timeout):
             "Content-Type": "application/json",
             "User-Agent": "jev-tag/1.0",
         },
-        method="POST")
+        method="POST",
+    )
     try:
         # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- req targets the hardcoded https JEV_URL constant; only the JSON payload varies
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -53,8 +59,15 @@ def _call_jev_once(state, api_key, questions, timeout):
     return data
 
 
-def call_jev(state, api_key, questions=None, attempts=JEV_ATTEMPTS,
-             timeout=JEV_TIMEOUT, _sleep=None, _once=None):
+def call_jev(
+    state,
+    api_key,
+    questions=None,
+    attempts=JEV_ATTEMPTS,
+    timeout=JEV_TIMEOUT,
+    _sleep=None,
+    _once=None,
+):
     """One Decisions API request, retried with backoff (v2.2.0).
 
     The pre-2.2.0 single 90s attempt degraded 12.3% of runs in the
@@ -74,9 +87,5 @@ def call_jev(state, api_key, questions=None, attempts=JEV_ATTEMPTS,
         except JevError as exc:
             last = exc
             if i + 1 < max(1, attempts):
-                sleep(JEV_BACKOFF * (2 ** i))
+                sleep(JEV_BACKOFF * (2**i))
     raise last
-
-
-
-

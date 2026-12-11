@@ -1,42 +1,87 @@
 #!/usr/bin/env python3
-"""Layer 1 for jev_tag.py: the fleet label schema constants, the
-specialty catalog helper, and the deterministic PATH evidence
-rules (directory semantics, sensitive filenames, docs/test path
-classifiers). Split out of jev_lib.py in v2.2.0 (file-length
-limit); jev_lib re-exports everything here. Python 3 standard
-library only."""
+"""Layer 1: deterministic rules that run before the model.
+
+Purpose: fleet label schema constants, the repo specialty catalog
+helper, and path evidence rules (directory semantics, sensitive
+filenames, docs and test path classifiers, test-gap detection).
+Inputs: PR file paths and repo label lists.
+Outputs: rule hits and classifications that jev_lib.decide() treats
+as hard evidence. No model call happens in this module.
+Pipeline: first stage of the Jev judgment, ahead of the job sheet.
+Python 3 standard library only."""
 
 import re
 
 
 SCHEMA_PRIORITIES = ["P0", "P1", "P2", "P3", "P4"]
 SCHEMA_TYPES = [
-    "bug", "feature", "refactor", "security", "ci", "test", "docs",
-    "question", "duplicate",
+    "bug",
+    "feature",
+    "refactor",
+    "security",
+    "ci",
+    "test",
+    "docs",
+    "question",
+    "duplicate",
 ]
 SCHEMA_THEMES = [
-    "seo", "traffic", "analytics", "performance", "content", "revenue",
-    "ux", "data", "infra", "cost", "pwa", "mcp",
+    "seo",
+    "traffic",
+    "analytics",
+    "performance",
+    "content",
+    "revenue",
+    "ux",
+    "data",
+    "infra",
+    "cost",
+    "pwa",
+    "mcp",
 ]
-SCHEMA_EFFORTS = ["effort:xs", "effort:s", "effort:m", "effort:l",
-                  "effort:xl"]
-SEC_CATEGORIES = ["auth", "secrets", "dependencies", "infra-CI",
-                  "data-PII", "payments", "none"]
+SCHEMA_EFFORTS = ["effort:xs", "effort:s", "effort:m", "effort:l", "effort:xl"]
+SEC_CATEGORIES = [
+    "auth",
+    "secrets",
+    "dependencies",
+    "infra-CI",
+    "data-PII",
+    "payments",
+    "none",
+]
 TIERS = ["flagship", "active", "casual", "dormant", "retired"]
 
 # Fleet label schema v4.2 generic set (53). Anything in a repo's live
 # label list NOT in this set counts as a repo specialty label.
 GENERIC_LABELS = set(
-    SCHEMA_PRIORITIES + ["type:" + t for t in SCHEMA_TYPES]
-    + ["status:paused", "status:delayed", "status:blocked",
-       "status:needs-info"] + SCHEMA_THEMES + SCHEMA_EFFORTS
-    + ["needs-triage", "claude-ready", "human-only", "regression",
-       "owner-decision", "owner-mustdo", "epic", "dependencies",
-       "github-actions", "bun", "monthly-update", "good first issue",
-       "help wanted", "invalid", "wontfix", "🤖 claude-working",
-       "✅ claude-complete", "❌ claude-failed"])
-SPECIALTY_MIN = 0.30          # min choice probability per specialty pick
-SPECIALTY_CAP = 2             # max specialty labels applied per PR
+    SCHEMA_PRIORITIES
+    + ["type:" + t for t in SCHEMA_TYPES]
+    + ["status:paused", "status:delayed", "status:blocked", "status:needs-info"]
+    + SCHEMA_THEMES
+    + SCHEMA_EFFORTS
+    + [
+        "needs-triage",
+        "claude-ready",
+        "human-only",
+        "regression",
+        "owner-decision",
+        "owner-mustdo",
+        "epic",
+        "dependencies",
+        "github-actions",
+        "bun",
+        "monthly-update",
+        "good first issue",
+        "help wanted",
+        "invalid",
+        "wontfix",
+        "🤖 claude-working",
+        "✅ claude-complete",
+        "❌ claude-failed",
+    ]
+)
+SPECIALTY_MIN = 0.30  # min choice probability per specialty pick
+SPECIALTY_CAP = 2  # max specialty labels applied per PR
 
 
 def repo_specialties(repo_labels):
@@ -66,20 +111,75 @@ def repo_specialties(repo_labels):
 # filename allowlist below (.env*, key material, credential files);
 # hits there are "critical".
 COMPONENT_WORDS = [
-    ("auth", {"auth", "authentication", "oauth", "oauth2", "login",
-              "logout", "signin", "signup", "session", "sessions",
-              "password", "passwords", "permission", "permissions",
-              "rbac", "authorization", "access", "credential",
-              "credentials"}),
-    ("secrets", {"crypto", "encrypt", "encryption", "decrypt",
-                 "decryption", "signing", "secret", "secrets", "key",
-                 "keys", "keystore"}),
-    ("payments", {"payment", "payments", "billing", "checkout",
-                  "stripe", "invoice", "invoices", "subscription",
-                  "subscriptions"}),
-    ("data-PII", {"user", "users", "account", "accounts", "pii",
-                  "personal", "gdpr", "migration", "migrations",
-                  "d1"}),
+    (
+        "auth",
+        {
+            "auth",
+            "authentication",
+            "oauth",
+            "oauth2",
+            "login",
+            "logout",
+            "signin",
+            "signup",
+            "session",
+            "sessions",
+            "password",
+            "passwords",
+            "permission",
+            "permissions",
+            "rbac",
+            "authorization",
+            "access",
+            "credential",
+            "credentials",
+        },
+    ),
+    (
+        "secrets",
+        {
+            "crypto",
+            "encrypt",
+            "encryption",
+            "decrypt",
+            "decryption",
+            "signing",
+            "secret",
+            "secrets",
+            "key",
+            "keys",
+            "keystore",
+        },
+    ),
+    (
+        "payments",
+        {
+            "payment",
+            "payments",
+            "billing",
+            "checkout",
+            "stripe",
+            "invoice",
+            "invoices",
+            "subscription",
+            "subscriptions",
+        },
+    ),
+    (
+        "data-PII",
+        {
+            "user",
+            "users",
+            "account",
+            "accounts",
+            "pii",
+            "personal",
+            "gdpr",
+            "migration",
+            "migrations",
+            "d1",
+        },
+    ),
 ]
 # The data-PII vocabulary mixes two kinds of words. PERSON words
 # (user, account, pii, ...) mean the path plausibly carries
@@ -89,33 +189,66 @@ COMPONENT_WORDS = [
 # history guards; the sole hit was the "d1" in price-history-d1.ts,
 # Jev P(security) 0.14) got type:security + a high band + a Codex
 # post from a tech word alone.
-PERSON_DATA_WORDS = {"user", "users", "account", "accounts",
-                     "pii", "personal", "gdpr"}
+PERSON_DATA_WORDS = {"user", "users", "account", "accounts", "pii", "personal", "gdpr"}
 TECH_DATA_WORDS = {"migration", "migrations", "d1"}
 WEBHOOK_WORDS = {"webhook", "webhooks"}
 UPLOAD_WORDS = {"upload", "uploads", "multipart"}
 INFRA_DIRS = {"terraform", "infra", "infrastructure"}
-INFRA_BASENAMES = {"wrangler.toml", "wrangler.json", "wrangler.jsonc",
-                   "cloudflare.config.ts"}
+INFRA_BASENAMES = {
+    "wrangler.toml",
+    "wrangler.json",
+    "wrangler.jsonc",
+    "cloudflare.config.ts",
+}
 SENSITIVE_STEMS = {"credentials", "credential"}
 SENSITIVE_BASENAMES = {"id_rsa", "id_ed25519", "id_dsa", "id_ecdsa"}
 SENSITIVE_EXTS = {".pem", ".key", ".p12", ".pfx"}
 DEP_MANIFESTS = {
-    "package.json", "bun.lock", "bun.lockb", "cargo.toml", "cargo.lock",
-    "go.mod", "go.sum", "requirements.txt", "pyproject.toml", "pipfile",
-    "gemfile", "gemfile.lock", "composer.json", "composer.lock",
-    "pom.xml", "build.gradle", "yarn.lock", "pnpm-lock.yaml",
-    "package-lock.json", "uv.lock",
+    "package.json",
+    "bun.lock",
+    "bun.lockb",
+    "cargo.toml",
+    "cargo.lock",
+    "go.mod",
+    "go.sum",
+    "requirements.txt",
+    "pyproject.toml",
+    "pipfile",
+    "gemfile",
+    "gemfile.lock",
+    "composer.json",
+    "composer.lock",
+    "pom.xml",
+    "build.gradle",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "uv.lock",
 }
 
 
-TEST_PATH_COMPONENTS = {"test", "tests", "__tests__", "spec",
-                        "specs", "fixtures", "testdata"}
+TEST_PATH_COMPONENTS = {
+    "test",
+    "tests",
+    "__tests__",
+    "spec",
+    "specs",
+    "fixtures",
+    "testdata",
+}
 SESSION_WORDS = {"session", "sessions"}
 DOC_EXTS = {".md", ".markdown", ".mdx", ".rst", ".adoc"}
-DOC_BASENAME_PREFIXES = ("readme", "changelog", "license",
-                         "licence", "contributing", "authors",
-                         "notice", "code_of_conduct", "security")
+DOC_BASENAME_PREFIXES = (
+    "readme",
+    "changelog",
+    "license",
+    "licence",
+    "contributing",
+    "authors",
+    "notice",
+    "code_of_conduct",
+    "security",
+)
 
 
 def _segments(name):
@@ -140,9 +273,13 @@ def is_test_path(comps):
         return True
     base = comps[-1] if comps else ""
     stem = base.rsplit(".", 1)[0] if "." in base else base
-    return (stem.startswith("test_") or stem.endswith("_test")
-            or "tests" in _segments(stem)
-            or ".test" in base or ".spec" in base)
+    return (
+        stem.startswith("test_")
+        or stem.endswith("_test")
+        or "tests" in _segments(stem)
+        or ".test" in base
+        or ".spec" in base
+    )
 
 
 def is_doc_path(path):
@@ -174,16 +311,58 @@ def docs_only(bundle):
 
 # ------------------------------------------------------- Test gap (v2.3.0)
 
-CODE_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py",
-             ".rs", ".go", ".rb", ".php", ".java", ".c", ".h",
-             ".cpp", ".hpp", ".cs", ".swift", ".kt", ".kts", ".sh",
-             ".bash", ".vue", ".svelte"}
-CONFIG_EXTS = {".json", ".jsonc", ".toml", ".yaml", ".yml", ".ini",
-               ".cfg", ".conf", ".properties", ".xml", ".csv"}
-LOCK_BASENAMES = {"bun.lock", "bun.lockb", "cargo.lock", "go.sum",
-                  "gemfile.lock", "composer.lock", "yarn.lock",
-                  "pnpm-lock.yaml", "package-lock.json", "uv.lock",
-                  "poetry.lock"}
+CODE_EXTS = {
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".py",
+    ".rs",
+    ".go",
+    ".rb",
+    ".php",
+    ".java",
+    ".c",
+    ".h",
+    ".cpp",
+    ".hpp",
+    ".cs",
+    ".swift",
+    ".kt",
+    ".kts",
+    ".sh",
+    ".bash",
+    ".vue",
+    ".svelte",
+}
+CONFIG_EXTS = {
+    ".json",
+    ".jsonc",
+    ".toml",
+    ".yaml",
+    ".yml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".properties",
+    ".xml",
+    ".csv",
+}
+LOCK_BASENAMES = {
+    "bun.lock",
+    "bun.lockb",
+    "cargo.lock",
+    "go.sum",
+    "gemfile.lock",
+    "composer.lock",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "uv.lock",
+    "poetry.lock",
+}
 
 
 def file_kind(path):
@@ -203,16 +382,23 @@ def file_kind(path):
         return "test"
     if is_doc_path(path):
         return "doc"
-    if ("generated" in comps or ".gen." in base
-            or ".generated." in base or base.startswith("gen_")):
+    if (
+        "generated" in comps
+        or ".gen." in base
+        or ".generated." in base
+        or base.startswith("gen_")
+    ):
         return "generated"
     if base in LOCK_BASENAMES:
         return "lock"
-    if any(c in ("migration", "migrations") for c in comps[:-1]) \
-            or ext == ".sql":
+    if any(c in ("migration", "migrations") for c in comps[:-1]) or ext == ".sql":
         return "migration"
-    if ext in CONFIG_EXTS or base in INFRA_BASENAMES \
-            or base == ".env" or base.startswith(".env."):
+    if (
+        ext in CONFIG_EXTS
+        or base in INFRA_BASENAMES
+        or base == ".env"
+        or base.startswith(".env.")
+    ):
         return "config"
     # v2.4.0 (recheck v5): a `*.config.*` basename (next.config.js,
     # vite.config.ts, ...) is a configuration file, not behavior:
@@ -272,12 +458,13 @@ def _path_categories(path):
     base = comps[-1]
     stem = base.rsplit(".", 1)[0] if "." in base else base
     ext = "." + base.rsplit(".", 1)[1] if "." in base else ""
-    design_token = (stem == "tokens"
-                    or stem.endswith(("-tokens", "_tokens",
-                                      ".tokens"))
-                    or "design-token" in stem
-                    or "design-tokens" in comps
-                    or "design_tokens" in comps)
+    design_token = (
+        stem == "tokens"
+        or stem.endswith(("-tokens", "_tokens", ".tokens"))
+        or "design-token" in stem
+        or "design-tokens" in comps
+        or "design_tokens" in comps
+    )
     words = set()
     for comp in comps[:-1]:
         words.add(comp)
@@ -302,10 +489,13 @@ def _path_categories(path):
         infra_from_other = True
     if base in DEP_MANIFESTS:
         cats.add("dependencies")
-    if (base == ".env" or base.startswith(".env.")
-            or ext in SENSITIVE_EXTS
-            or base in SENSITIVE_BASENAMES
-            or stem in SENSITIVE_STEMS):
+    if (
+        base == ".env"
+        or base.startswith(".env.")
+        or ext in SENSITIVE_EXTS
+        or base in SENSITIVE_BASENAMES
+        or stem in SENSITIVE_STEMS
+    ):
         cats.add("secrets")
         crit = True
     for cat, vocab in COMPONENT_WORDS:
@@ -319,10 +509,14 @@ def _path_categories(path):
     if any(c in INFRA_DIRS for c in comps[:-1]):
         cats.add("infra-CI")
         infra_from_dir = True
-    if (base in INFRA_BASENAMES or ext in (".tf", ".tfvars")
-            or base == "dockerfile" or base.startswith("dockerfile.")
-            or base == "docker-compose"
-            or base.startswith("docker-compose.")):
+    if (
+        base in INFRA_BASENAMES
+        or ext in (".tf", ".tfvars")
+        or base == "dockerfile"
+        or base.startswith("dockerfile.")
+        or base == "docker-compose"
+        or base.startswith("docker-compose.")
+    ):
         cats.add("infra-CI")
         infra_from_other = True
     sec_cats = set(cats)
@@ -359,8 +553,9 @@ def layer1(bundle):
         if sec_cats:
             security_any = True
         for cat in sorted(cats):
-            hits.append({"kind": "path", "match": path,
-                         "category": cat, "critical": crit})
+            hits.append(
+                {"kind": "path", "match": path, "category": cat, "critical": crit}
+            )
             evidence.setdefault(cat, []).append(path)
     seen, uniq = set(), []
     for h in hits:
@@ -370,8 +565,7 @@ def layer1(bundle):
             uniq.append(h)
     return {
         "hits": uniq[:40],
-        "evidence": {cat: paths[:10]
-                     for cat, paths in sorted(evidence.items())},
+        "evidence": {cat: paths[:10] for cat, paths in sorted(evidence.items())},
         "any": len(uniq) > 0,
         "critical": critical,
         # Kept for decide() and the record format: every Layer 1

@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
-"""Jev PR tagging step (fleet pilot, 2026-10-27).
+"""Jev PR tagging: the entry point the composite action runs.
 
-Runs at the end of the qodo-review workflow's `suggest` job. For one
-PR: gathers state via the GitHub API, runs deterministic Layer 1
-security rules, asks Jev (typesafe/jev-1.14, OpenRouter Decisions API)
-the label job sheet in one request, then (in --mode apply) adds
-schema-v4.2 labels to the PR and its linked issue. When the
-security post rule fires, the `@codex security review` trigger is
-rendered once as a delimited section inside the sticky comment
-AND (v2.2.0) posted once as a standalone comment containing only
-the trigger line: controlled probes proved Codex ignores the
-in-sticky mention and answers the standalone one. The sticky is created/PATCHed
-with the JEV_MENTION_PAT token when the wiring provides it, so
-the mention is authored by the token's owner (a connected Codex
-user) instead of github-actions[bot], whose mentions Codex
-ignores; all other calls keep GITHUB_TOKEN, and without a usable
-PAT the step degrades to that workflow-token path as before.
-
+Purpose: for one PR, gather state through the GitHub API, run the
+deterministic Layer 1 rules, ask Jev the label job sheet plus a
+dedicated security sheet (two calls through jev_call), then apply
+schema-v4.2 labels to the PR and its linked issue and maintain the
+sticky comment. It runs as its own Jev tagging job, first in the
+review wiring, so its labels and sticky land before other
+reviewers read the PR.
+Security escalation: when the post rule fires, the trigger is
+rendered inside the sticky AND posted once as a standalone
+`@codex security review` comment, the shape Codex answers. The
+standalone dedupe keys on codex_standalone_posted plus a comment
+scan, not the legacy v2.1.0 flag. Sticky writes use the
+JEV_MENTION_PAT token when the wiring provides one, so the mention
+is authored by a connected Codex user; without it the step falls
+back to GITHUB_TOKEN.
 Guardrails: Jev only upgrades security; the step never removes a
 label; human-removed labels are never re-added (marker comment);
-priority is clamped by repo tier; fail-open (warning + exit 0) so it
-can never break the Qodo job. Python 3 stdlib only; the decision
-logic lives in jev_lib.py, fetched alongside this file.
-Env: GITHUB_TOKEN, OPENROUTER_API_KEY, JEV_MENTION_PAT (optional).
-Prints a JSON decision record.
-"""
+priority is clamped by repo tier; fail-open (warning + exit 0) so
+it can never break the review job.
+Inputs: GITHUB_TOKEN, OPENROUTER_API_KEY, JEV_MENTION_PAT
+(optional), CLI args from jev/action.yml.
+Outputs: labels, the sticky comment, at most one standalone Codex
+trigger, and a JSON decision record on stdout.
+Python 3 standard library only."""
 
 import argparse
 import json
@@ -32,12 +32,21 @@ import os
 import re
 import sys
 
-from jev_lib import (REVIEW_LEVEL_NAMES, SECURITY_QUESTION_KEYS,
-                     TIERS, JevError,
-                     build_questions, build_security_state, build_state,
-                     call_jev, decide, layer1,
-                     plan_labels, security_questions,
-                     wave_dedupe_applies)
+from jev_lib import (
+    REVIEW_LEVEL_NAMES,
+    SECURITY_QUESTION_KEYS,
+    TIERS,
+    JevError,
+    build_questions,
+    build_security_state,
+    build_state,
+    call_jev,
+    decide,
+    layer1,
+    plan_labels,
+    security_questions,
+    wave_dedupe_applies,
+)
 from jev_present import escalation_comment, marker_body
 from jev_marker import MARKER_RE as MARKER_RE
 from jev_marker import codex_security_state as codex_security_state
@@ -49,18 +58,19 @@ from jev_wave import find_wave_leader as find_wave_leader
 from jev_wave import standalone_delivered as standalone_delivered
 from jev_wave import trigger_author as trigger_author
 from jev_present import match_user_facing_label
+
 # Re-exports for the tests, which import these from jev_tag.
 from jev_present import codex_focus as codex_focus
 from jev_present import escalation_section as escalation_section
 
 
-
 def warn(msg):
+    """Emit a workflow warning annotation (fail-open surface)."""
     print(f"::warning::jev-tag: {msg}", file=sys.stderr)
 
 
-
 # ---------------------------------------------------------------- GitHub
+
 
 def parse_linked_issue(body):
     """First Closes/Fixes/Resolves #N, else first Refs #N, else None."""
@@ -68,7 +78,9 @@ def parse_linked_issue(body):
         return None
     m = re.search(
         r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s*#(\d+)",
-        body, re.IGNORECASE)
+        body,
+        re.IGNORECASE,
+    )
     if m:
         return int(m.group(1))
     m = re.search(r"\brefs?\b\s*:?\s*#(\d+)", body, re.IGNORECASE)
@@ -90,7 +102,15 @@ def fetch_bundle(gh, repo, pr_number, workdir):
         "pr_body": pr.get("body") or "",
         "pr_author": (pr.get("user") or {}).get("login") or "",
         "pr_labels": [lab["name"] for lab in pr.get("labels") or []],
-        "files": [{"path": f.get("filename") or "", "additions": f.get("additions") or 0, "deletions": f.get("deletions") or 0, "patch": f.get("patch") or ""} for f in files],
+        "files": [
+            {
+                "path": f.get("filename") or "",
+                "additions": f.get("additions") or 0,
+                "deletions": f.get("deletions") or 0,
+                "patch": f.get("patch") or "",
+            }
+            for f in files
+        ],
         "issue": None,
         "tier": "casual",
         "readme": "",
@@ -103,8 +123,7 @@ def fetch_bundle(gh, repo, pr_number, workdir):
         # issue silently got no labels).
         issue_no = parse_linked_issue(bundle["pr_title"])
     if issue_no and issue_no != pr_number:
-        issue = gh.call("GET", f"/repos/{repo}/issues/{issue_no}",
-                        ok_missing=True)
+        issue = gh.call("GET", f"/repos/{repo}/issues/{issue_no}", ok_missing=True)
         if issue and "pull_request" not in issue:
             bundle["issue"] = {
                 "number": issue_no,
@@ -112,8 +131,7 @@ def fetch_bundle(gh, repo, pr_number, workdir):
                 "body": issue.get("body") or "",
                 "labels": [lab["name"] for lab in issue.get("labels") or []],
             }
-    props = gh.call("GET", f"/repos/{repo}/properties/values",
-                    ok_missing=True)
+    props = gh.call("GET", f"/repos/{repo}/properties/values", ok_missing=True)
     if isinstance(props, list):
         for prop in props:
             if prop.get("property_name") == "rr-tier":
@@ -138,16 +156,16 @@ def fetch_bundle(gh, repo, pr_number, workdir):
     try:
         raw_labels = gh.get_all(f"/repos/{repo}/labels")
         bundle["repo_labels"] = [
-            {"name": lab.get("name") or "",
-             "description": lab.get("description") or ""}
-            for lab in raw_labels if lab.get("name")]
+            {"name": lab.get("name") or "", "description": lab.get("description") or ""}
+            for lab in raw_labels
+            if lab.get("name")
+        ]
     except GhError as exc:
         warn(f"label list fetch failed (fail-open): {exc}")
     return bundle
 
 
-def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
-                   mention_login=None):
+def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=None):
     """Write labels + marker (Codex trigger folded into it).
     Returns an applied record; failures are logged, never raised.
 
@@ -157,11 +175,18 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
     trusted, and sticky writes are author-matched (see below)."""
     repo = bundle["repo"]
     pr_no = bundle["pr_number"]
-    out = {"pr_added": [], "issue_added": [], "vetoed_pr": [],
-           "vetoed_issue": [], "missing_pr": [], "missing_issue": [],
-           "labels_guard": "off", "codex_posted_now": False,
-           "sticky_identity": "owner-pat" if mention_gh else "workflow-token",
-           "errors": []}
+    out = {
+        "pr_added": [],
+        "issue_added": [],
+        "vetoed_pr": [],
+        "vetoed_issue": [],
+        "missing_pr": [],
+        "missing_issue": [],
+        "labels_guard": "off",
+        "codex_posted_now": False,
+        "sticky_identity": "owner-pat" if mention_gh else "workflow-token",
+        "errors": [],
+    }
     if comments is False:
         # Vetoes and the Codex dedupe depend on the real comment
         # history; on retrieval failure, write nothing at all and
@@ -170,14 +195,13 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
         return out
     if comments is None:
         try:
-            comments = gh.get_all(
-                f"/repos/{repo}/issues/{pr_no}/comments")
+            comments = gh.get_all(f"/repos/{repo}/issues/{pr_no}/comments")
         except GhError as exc:
-            out["errors"].append(
-                f"comments fetch failed, apply aborted: {exc}")
+            out["errors"].append(f"comments fetch failed, apply aborted: {exc}")
             return out
     marker_comment, state = find_marker(
-        comments, [mention_login] if mention_login else ())
+        comments, [mention_login] if mention_login else ()
+    )
     state.setdefault("pr_applied", [])
     state.setdefault("issue_applied", [])
     state.setdefault("issue_number", None)
@@ -194,26 +218,24 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
     live_labels = bundle.get("repo_labels")
     live_names = None
     if isinstance(live_labels, list) and live_labels:
-        live_names = {lab.get("name") for lab in live_labels
-                      if isinstance(lab, dict) and lab.get("name")}
+        live_names = {
+            lab.get("name")
+            for lab in live_labels
+            if isinstance(lab, dict) and lab.get("name")
+        }
     desired_pr = list(d["labels_desired"])
-    desired_issue = desired_pr + list(d.get("issue_extra_labels")
-                                      or [])
+    desired_issue = desired_pr + list(d.get("issue_extra_labels") or [])
     if live_names:
         out["labels_guard"] = "on"
-        out["missing_pr"] = [x for x in desired_pr
-                             if x not in live_names]
-        out["missing_issue"] = [x for x in desired_issue
-                                if x not in live_names]
+        out["missing_pr"] = [x for x in desired_pr if x not in live_names]
+        out["missing_issue"] = [x for x in desired_issue if x not in live_names]
         desired_pr = [x for x in desired_pr if x in live_names]
         desired_issue = [x for x in desired_issue if x in live_names]
 
     vetoed_pr = sorted(set(state["pr_applied"]) - set(bundle["pr_labels"]))
     out["vetoed_pr"] = vetoed_pr
-    out["missing_pr"] = [x for x in out["missing_pr"]
-                         if x not in vetoed_pr]
-    adds_pr = plan_labels(desired_pr, bundle["pr_labels"],
-                          set(vetoed_pr))
+    out["missing_pr"] = [x for x in out["missing_pr"] if x not in vetoed_pr]
+    adds_pr = plan_labels(desired_pr, bundle["pr_labels"], set(vetoed_pr))
     issue = bundle["issue"]
     adds_issue, vetoed_issue = [], []
     if issue:
@@ -225,13 +247,13 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
             state["issue_number"] = issue["number"]
         vetoed_issue = sorted(set(state["issue_applied"]) - set(issue["labels"]))
         out["vetoed_issue"] = vetoed_issue
-        out["missing_issue"] = [x for x in out["missing_issue"]
-                                if x not in vetoed_issue]
+        out["missing_issue"] = [
+            x for x in out["missing_issue"] if x not in vetoed_issue
+        ]
         # Issue-only extras (e.g. the performance theme when Jev
         # flags a perf risk) ride along in desired_issue; plan_labels
         # still enforces the schema caps.
-        adds_issue = plan_labels(desired_issue, issue["labels"],
-                                 set(vetoed_issue))
+        adds_issue = plan_labels(desired_issue, issue["labels"], set(vetoed_issue))
 
     def add_labels(number, labels):
         """POST labels; return only the labels actually applied, so a
@@ -240,8 +262,7 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
         if not labels:
             return []
         try:
-            gh.call("POST", f"/repos/{repo}/issues/{number}/labels",
-                    {"labels": labels})
+            gh.call("POST", f"/repos/{repo}/issues/{number}/labels", {"labels": labels})
             return labels
         except GhError as exc:
             out["errors"].append(f"labels #{number}: {exc}")
@@ -264,18 +285,20 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
     # boilerplate suppressed the post on every high-band PR.)
     def is_codex_boilerplate(c):
         body = c.get("body") or ""
-        author = ((c.get("user") or {}).get("login") or "")
-        return (author == "chatgpt-codex-connector[bot]"
-                or "codex-pull-request-review-summary" in body
-                or "codex-review-state" in body)
+        author = (c.get("user") or {}).get("login") or ""
+        return (
+            author == "chatgpt-codex-connector[bot]"
+            or "codex-pull-request-review-summary" in body
+            or "codex-review-state" in body
+        )
 
     already_mentioned = any(
         "@codex security review" in (c.get("body") or "")
         and "jev-tag:v1" not in (c.get("body") or "")
         and not is_codex_boilerplate(c)
-        for c in comments)
-    d["codex_posted_before"] = bool(state["codex_posted"]
-                                    or already_mentioned)
+        for c in comments
+    )
+    d["codex_posted_before"] = bool(state["codex_posted"] or already_mentioned)
     # Standalone delivery dedupes on its OWN state, never on the
     # legacy flag: a v2.1.0 marker has codex_posted=true from the
     # in-sticky mention alone, which Codex ignores, so letting that
@@ -283,7 +306,8 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
     # security review for every PR escalated under v2.1.0
     # (pr-agent-actions #2).
     d["codex_standalone_before"] = bool(
-        state["codex_standalone_posted"] or already_mentioned)
+        state["codex_standalone_posted"] or already_mentioned
+    )
     # v2.1.0: the trigger renders into the sticky below;
     # state["codex_posted"] in that sticky keeps it one-shot, and
     # a failed sticky write never persists the state, so the next
@@ -306,8 +330,10 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
         standalone_client = mention_gh if mention_gh is not None else gh
         try:
             standalone_client.call(
-                "POST", f"/repos/{repo}/issues/{pr_no}/comments",
-                {"body": "@codex security review"})
+                "POST",
+                f"/repos/{repo}/issues/{pr_no}/comments",
+                {"body": "@codex security review"},
+            )
             standalone_ok = True
         except GhError as exc:
             out["errors"].append(f"codex standalone comment: {exc}")
@@ -318,7 +344,8 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
     state["issue_applied"] = sorted(set(state["issue_applied"]) | set(applied_issue))
     state["codex_posted"] = bool(state["codex_posted"] or codex_claim)
     state["codex_standalone_posted"] = bool(
-        state["codex_standalone_posted"] or codex_claim)
+        state["codex_standalone_posted"] or codex_claim
+    )
     state.setdefault("escalation_noted", False)
     if (d.get("escalation") or {}).get("would_fire"):
         state["escalation_noted"] = True
@@ -360,38 +387,51 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
         state["wave_sibling"] = d["wave_sibling"]
     state["runs"] = int(state.get("runs") or 0) + 1
     skipped = (
-        [f"`{x}` removed by a human earlier, not re-added"
-         for x in out["vetoed_pr"]]
-        + [f"`{x}` (issue) removed by a human earlier, not re-added"
-           for x in out["vetoed_issue"]]
-        + [f"`{x}` is not a label in this repo"
-           for x in out["missing_pr"]]
-        + [f"`{x}` (issue) is not a label in this repo"
-           for x in out["missing_issue"]])
+        [f"`{x}` removed by a human earlier, not re-added" for x in out["vetoed_pr"]]
+        + [
+            f"`{x}` (issue) removed by a human earlier, not re-added"
+            for x in out["vetoed_issue"]
+        ]
+        + [f"`{x}` is not a label in this repo" for x in out["missing_pr"]]
+        + [f"`{x}` (issue) is not a label in this repo" for x in out["missing_issue"]]
+    )
     body = marker_body(
-        state, d, applied_pr, applied_issue, codex_claim,
+        state,
+        d,
+        applied_pr,
+        applied_issue,
+        codex_claim,
         issue_number=(issue or {}).get("number"),
         skipped=skipped,
         escalated=bool(state["codex_posted"]),
         codex_identity=(
-            (mention_login if mention_gh is not None
-             else "github-actions[bot]") if codex_claim
-            else (trigger_author(comments)
-                  or (mention_login if mention_gh is not None
-                      else "github-actions[bot]"))),
-        codex_state=codex_security_state(comments))
+            (mention_login if mention_gh is not None else "github-actions[bot]")
+            if codex_claim
+            else (
+                trigger_author(comments)
+                or (mention_login if mention_gh is not None else "github-actions[bot]")
+            )
+        ),
+        codex_state=codex_security_state(comments),
+    )
     # A first marker also posts when nothing was applied but the run
     # has something a reviewer must see (perf/readiness/impact flags,
     # skipped labels, a would-fire escalation); otherwise those
     # warnings would stay invisible until some later label change.
     show_worthy = bool(
-        applied_pr or applied_issue or codex_now
-        or d.get("wave_sibling") or d.get("test_gap_flag")
+        applied_pr
+        or applied_issue
+        or codex_now
+        or d.get("wave_sibling")
+        or d.get("test_gap_flag")
         or d.get("abstained")
-        or out["missing_pr"] or out["missing_issue"]
-        or d.get("perf_flag") or d.get("issue_ready_low")
+        or out["missing_pr"]
+        or out["missing_issue"]
+        or d.get("perf_flag")
+        or d.get("issue_ready_low")
         or d.get("user_impact") in ("visible", "behavior-changing")
-        or (d.get("escalation") or {}).get("would_fire"))
+        or (d.get("escalation") or {}).get("would_fire")
+    )
     # Sticky writes are author-bound: only a comment's author can
     # edit it, so the client follows the marker's author, not
     # whichever tokens exist (Kody finding, PR #34: a PAT PATCH of
@@ -404,18 +444,31 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
     comments_url = f"/repos/{repo}/issues/{pr_no}/comments"
     write_ok, used = False, None
     try:
-        if (marker_comment and codex_now and mention_gh is not None
-                and marker_author != mention_login):
+        if (
+            marker_comment
+            and codex_now
+            and mention_gh is not None
+            and marker_author != mention_login
+        ):
             mention_gh.call("POST", comments_url, {"body": body})
             write_ok, used = True, mention_gh
             try:
-                gh.call("DELETE", f"/repos/{repo}/issues/comments/{marker_comment['id']}")
+                gh.call(
+                    "DELETE", f"/repos/{repo}/issues/comments/{marker_comment['id']}"
+                )
             except GhError as exc:
                 out["errors"].append(f"old marker delete: {exc}")
         elif marker_comment:
-            patch_gh = (mention_gh if mention_gh is not None
-                        and marker_author == mention_login else gh)
-            patch_gh.call("PATCH", f"/repos/{repo}/issues/comments/{marker_comment['id']}", {"body": body})
+            patch_gh = (
+                mention_gh
+                if mention_gh is not None and marker_author == mention_login
+                else gh
+            )
+            patch_gh.call(
+                "PATCH",
+                f"/repos/{repo}/issues/comments/{marker_comment['id']}",
+                {"body": body},
+            )
             write_ok, used = True, patch_gh
         elif show_worthy:
             create_gh = mention_gh if mention_gh is not None else gh
@@ -436,8 +489,10 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
         out["errors"].append(f"marker: {exc}")
     if write_ok:
         out["sticky_identity"] = (
-            "owner-pat" if mention_gh is not None and used is mention_gh
-            else "workflow-token")
+            "owner-pat"
+            if mention_gh is not None and used is mention_gh
+            else "workflow-token"
+        )
     # Claim the Codex delivery only when the standalone trigger
     # landed AND the sticky carrying the state actually landed; a
     # failed write persists no state.
@@ -447,7 +502,9 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None,
 
 # ---------------------------------------------------------------- Main
 
+
 def run(repo, pr_number, mode, workdir):
+    """Run the full tagging pass for one PR; returns the record."""
     record = {"repo": repo, "pr": pr_number, "mode": mode}
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not token:
@@ -480,8 +537,7 @@ def run(repo, pr_number, mode, workdir):
         record["error"] = f"gather failed: {exc}"
         warn(record["error"])
         return record
-    bundle["user_facing_label"] = match_user_facing_label(
-        bundle.get("repo_labels"))
+    bundle["user_facing_label"] = match_user_facing_label(bundle.get("repo_labels"))
     l1 = layer1(bundle)
     state = build_state(bundle, l1)
     record["state_bytes"] = len(state.encode("utf-8"))
@@ -491,8 +547,11 @@ def run(repo, pr_number, mode, workdir):
     record["files_truncated"] = bool(bundle.get("files_truncated"))
     jev = None
     try:
-        jev = call_jev(state, os.environ.get("OPENROUTER_API_KEY"),
-                       questions=build_questions(bundle))
+        jev = call_jev(
+            state,
+            os.environ.get("OPENROUTER_API_KEY"),
+            questions=build_questions(bundle),
+        )
     except JevError as exc:
         record["jev_error"] = str(exc)
         warn(str(exc))
@@ -504,13 +563,13 @@ def run(repo, pr_number, mode, workdir):
     # security judgment, never a degraded run. Disable with
     # JEV_SECURITY_CALL=0.
     record["jev_security_call"] = "skipped"
-    if jev is not None and os.environ.get(
-            "JEV_SECURITY_CALL", "1") != "0":
+    if jev is not None and os.environ.get("JEV_SECURITY_CALL", "1") != "0":
         try:
             sec = call_jev(
                 build_security_state(bundle, l1),
                 os.environ.get("OPENROUTER_API_KEY"),
-                questions=security_questions(bundle))
+                questions=security_questions(bundle),
+            )
             answers = dict(jev.get("answers") or {})
             sec_answers = sec.get("answers") or {}
             for key in SECURITY_QUESTION_KEYS:
@@ -529,10 +588,8 @@ def run(repo, pr_number, mode, workdir):
         # state (self-applied labels are not a human floor) and
         # apply_decision needs it for vetoes and dedupe.
         try:
-            comments = gh.get_all(
-                f"/repos/{repo}/issues/{pr_number}/comments")
-            _, prior = find_marker(
-                comments, [mention_login] if mention_login else ())
+            comments = gh.get_all(f"/repos/{repo}/issues/{pr_number}/comments")
+            _, prior = find_marker(comments, [mention_login] if mention_login else ())
         except GhError as exc:
             comments = False
             record["comments_error"] = str(exc)
@@ -546,8 +603,7 @@ def run(repo, pr_number, mode, workdir):
     record["wave_dedupe"] = "not-applicable"
     if wave_dedupe_applies(d, l1):
         try:
-            leader = find_wave_leader(mention_gh or gh, bundle,
-                                      mention_login)
+            leader = find_wave_leader(mention_gh or gh, bundle, mention_login)
         except GhError as exc:
             leader = None
             record["wave_dedupe"] = f"search-failed: {exc}"
@@ -567,26 +623,33 @@ def run(repo, pr_number, mode, workdir):
     record["decision"] = d
     if mode == "apply":
         record["applied"] = apply_decision(
-            gh, bundle, d, comments=comments,
-            mention_gh=mention_gh, mention_login=mention_login)
+            gh,
+            bundle,
+            d,
+            comments=comments,
+            mention_gh=mention_gh,
+            mention_login=mention_login,
+        )
     return record
 
 
 def main(argv=None):
+    """CLI entry point: parse args, run, print the JSON record."""
     ap = argparse.ArgumentParser(description="Jev PR tagging step")
-    ap.add_argument("--repo", default=os.environ.get(
-        "GITHUB_REPOSITORY", ""))
+    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     ap.add_argument("--pr", type=int, default=0)
-    ap.add_argument("--mode", choices=["dry-run", "apply"],
-                    default=os.environ.get("JEV_TAG_MODE", "dry-run"))
+    ap.add_argument(
+        "--mode",
+        choices=["dry-run", "apply"],
+        default=os.environ.get("JEV_TAG_MODE", "dry-run"),
+    )
     ap.add_argument("--workdir", default=".")
     ap.add_argument("--record", default="")
     args = ap.parse_args(argv)
     try:
         record = run(args.repo, args.pr, args.mode, args.workdir)
     except Exception as exc:  # fail-open: never break the Qodo job
-        record = {"repo": args.repo, "pr": args.pr,
-                  "error": f"unexpected: {exc}"}
+        record = {"repo": args.repo, "pr": args.pr, "error": f"unexpected: {exc}"}
         warn(record["error"])
     print(json.dumps(record, indent=1, default=str))
     if args.record:
