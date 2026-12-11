@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
-"""Layer 1: deterministic rules that run before the model.
+"""Layer 1: deterministic path rules and the label schema.
 
-Purpose: fleet label schema constants, the repo specialty catalog
-helper, and path evidence rules (directory semantics, sensitive
-filenames, docs and test path classifiers, test-gap detection).
-Inputs: PR file paths and repo label lists.
-Outputs: rule hits and classifications that jev_lib.decide() treats
-as hard evidence. No model call happens in this module.
-Pipeline: first stage of the Jev judgment, ahead of the job sheet.
+Runs before any model call. Directory semantics, sensitive
+filenames, docs and test classifiers, test-gap detection.
 Python 3 standard library only."""
 
 import re
@@ -99,17 +94,8 @@ def repo_specialties(repo_labels):
     return out
 
 
-# ------------------------------------------------------------- Layer 1
-
 # Layer 1 matches on PATH SEMANTICS only: a directory component or
 # a filename-stem word (stems split on - and _) must EQUAL a category
-# word. Filename substrings never match. There is deliberately NO
-# text/keyword scan of titles or bodies: Jev reads the text itself,
-# and word matching misfired in production (the word "token" in
-# design-token prose applied type:security to repo-review #488).
-# The one exception to whole-word matching is the exact sensitive-
-# filename allowlist below (.env*, key material, credential files);
-# hits there are "critical".
 COMPONENT_WORDS = [
     (
         "auth",
@@ -183,12 +169,6 @@ COMPONENT_WORDS = [
 ]
 # The data-PII vocabulary mixes two kinds of words. PERSON words
 # (user, account, pii, ...) mean the path plausibly carries
-# personal data: security evidence. TECH words (d1, migration)
-# and the bare .sql extension only say a data layer is involved:
-# data evidence, NOT security evidence. folio-app #3118 (price
-# history guards; the sole hit was the "d1" in price-history-d1.ts,
-# Jev P(security) 0.14) got type:security + a high band + a Codex
-# post from a tech word alone.
 PERSON_DATA_WORDS = {"user", "users", "account", "accounts", "pii", "personal", "gdpr"}
 TECH_DATA_WORDS = {"migration", "migrations", "d1"}
 WEBHOOK_WORDS = {"webhook", "webhooks"}
@@ -265,10 +245,6 @@ def is_test_path(comps):
         return True
     # v2.4.0: a whole "tests" segment in any directory component
     # or in the filename stem also names a test tree. Rust inline
-    # test modules are the production case (megamem recheck v5:
-    # bm25_tests.rs, turboquant_tests.rs, fetch_tests/,
-    # registry_tests_query.rs all classified as behavior files,
-    # so test-only split PRs earned false hard test gaps).
     if any("tests" in _segments(c) for c in comps[:-1]):
         return True
     base = comps[-1] if comps else ""
@@ -308,8 +284,6 @@ def docs_only(bundle):
     files = bundle.get("files") or []
     return bool(files) and all(is_doc_path(f["path"]) for f in files)
 
-
-# ------------------------------------------------------- Test gap (v2.3.0)
 
 CODE_EXTS = {
     ".ts",
@@ -402,16 +376,11 @@ def file_kind(path):
         return "config"
     # v2.4.0 (recheck v5): a `*.config.*` basename (next.config.js,
     # vite.config.ts, ...) is a configuration file, not behavior:
-    # powerloss.tech #992 earned a hard gap from next.config.js
-    # alone on a config-only change. Only the stem's LAST segment
-    # counts, so src/config/types.rs stays behavior.
     stem = base.rsplit(".", 1)[0] if "." in base else base
     if _segments(stem)[-1:] == ["config"]:
         return "config"
     # v2.4.0 (recheck v5): a file under a `data/` directory is
     # content data (upgrade.tools #859: an SEO data module with no
-    # code logic earned a hard gap). A repo whose data directory
-    # carries real logic still fires via its other behavior files.
     if "data" in comps[:-1]:
         return "data"
     if ext in CODE_EXTS:
@@ -472,8 +441,6 @@ def _path_categories(path):
     if not design_token:
         # Dots split too: dotted compound stems (auth.service.ts,
         # login.page.tsx) carry their category word as a whole
-        # dot-delimited segment. Whole-word semantics are kept:
-        # tokenizer.ts and keyboard.config.ts still never match.
         words.update(re.split(r"[-_.]", stem))
     if is_test_path(comps):
         # v2.2.0: "session" in a test path names test fixtures and
@@ -527,8 +494,6 @@ def _path_categories(path):
     if infra_from_dir and not infra_from_other:
         # v2.2.0: an infrastructure DIRECTORY alone (seed data
         # under infrastructure/db/, a cache fix under
-        # src/shared/infrastructure/) is infra evidence, not
-        # security evidence: the v2.0.2 tech-word treatment.
         sec_cats.discard("infra-CI")
     return cats, crit, sec_cats
 

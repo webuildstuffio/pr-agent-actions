@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""Wave dedupe: the production adapter behind jev_ship grouping.
+"""Wave dedupe: org search for an earlier same-wave PR.
 
-Purpose: search the org for an earlier same-wave PR that already
-posted a Codex escalation, and identify standalone trigger
-deliveries and their authors.
-Inputs: the current PR's wave key and a Gh client.
-Outputs: the wave leader PR, if one already posted.
-Pipeline: consulted by jev_tag before posting a new escalation.
+If that PR already posted a Codex escalation, this one does
+not post again. Also identifies trigger deliveries and their
+authors.
 Python 3 standard library only."""
 
 import urllib.parse
 from datetime import datetime, timedelta
 
-from jev_gh import GhError
-from jev_lib import pick_wave_leader
-from jev_marker import find_marker
+from transport.api import GhError
+from core.decide import pick_wave_leader
+from output.sticky import find_marker
 
 
 def standalone_delivered(comments, state):
