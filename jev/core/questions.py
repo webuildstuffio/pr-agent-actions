@@ -11,7 +11,6 @@ from core.rules import (
     test_gap,
 )
 
-
 QUESTIONS = {
     "security_related": {
         "type": "noul",

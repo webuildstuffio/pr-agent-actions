@@ -9,8 +9,8 @@ contains tuning or secrets.
 
 ## The two actions
 
-- `jev/` is the Jev PR tagging action (jev-tag v2.6.0,
-  jev-action v1.5.0). It labels every fleet PR and its linked
+- `jev/` is the Jev PR tagging action (jev-tag v2.6.1,
+  jev-action v1.5.1). It labels every fleet PR and its linked
   issue, prints a verdict sticky, and decides which PRs earn a
   standalone Codex security review. Everything about Jev (what
   it asks, what it scores, its measured results, its history)

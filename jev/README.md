@@ -101,9 +101,9 @@ flowchart TD
     B --> C[Jev job sheet call]
     C --> D{Call failed after retries?}
     D -->|yes| E[Abstain: Layer 1 stamp only]
-    D -->|no| F[decide: thresholds over<br/>the full distribution]
-    F --> G[Dedicated security call<br/>with patch snippets]
-    G --> H{Post rule fires?}
+    D -->|no| G[Dedicated security call<br/>with patch snippets, answers<br/>overwrite the main sheet's]
+    G --> F[decide: thresholds over<br/>the full distribution]
+    F --> H{Post rule fires?}
     H -->|no| I[Labels + sticky]
     H -->|yes| J{Same-wave PR already posted?}
     J -->|yes| K[Suppress: wave sibling]
@@ -223,18 +223,19 @@ What the trend says:
 
 | File | What | Why it exists |
 |---|---|---|
-| `jev/run.py` | Entry point | Runs one PR pass end to end |
+| `jev/action.yml` | Composite action | How wired repos load everything below |
+| `jev/run.py` | Orchestrator (read this first) | One PR pass, stage by stage, in order |
+| `jev/transport/fetch.py` | Fetch stage | Builds the PR bundle every stage reads |
 | `jev/core/rules.py` | Layer 1 rules, label schema | The deterministic evidence layer |
 | `jev/core/questions.py` | Job sheet + state builders | What Jev is asked, and over what |
-| `jev/core/decide.py` | decide(), ship tiers, wave grouping | Decisions in code, not in the model |
 | `jev/transport/api.py` | Jev and GitHub HTTP clients | The only network code besides search |
+| `jev/core/decide.py` | decide(), ship tiers, wave grouping | Decisions in code, not in the model |
 | `jev/transport/wave_search.py` | Org wave search | Stops duplicate escalations across repos |
+| `jev/output/apply.py` | Act stage | Labels, the Codex trigger, the sticky write |
 | `jev/output/sticky.py` | Sticky rendering + marker state | The visible verdict and its memory |
-| `jev/action.yml` | Composite action | How wired repos load all of the above |
-| `jev/tests/test_behaviour.py` | Main suite, 160 checks | Thresholds, labels, escalation, sticky |
+| `jev/tests/test_behaviour.py` | Main suite, 157 checks | Thresholds, labels, escalation, sticky |
 | `jev/tests/test_regressions.py` | Regression suites, 105 checks | Wave/tiers, test-gap corpus, marker persistence |
 | `qodo-config/action.yml` | Qodo config delivery | Separate job, separate action |
-
 ## Version history
 
 `VERSION` in `core/decide.py` is the decision-logic version. The
@@ -268,6 +269,14 @@ since v1.0.0.
   output/ with job-clear names; thin modules merged; the
   version-named test suites became two behaviour suites; the
   duplicate jev copy in pr-agent-settings was deleted.
+- v2.6.1 (2026-12-11): followability pass, no behaviour change.
+  run.py split into the fetch and apply stages it was hiding,
+  leaving a 212-line orchestrator; the @claude and Codex
+  escalations renamed apart; comment blocks the v2.6.0 trim had
+  cut mid-sentence restored whole; the dead codex_focus
+  rendering and its tests deleted; stale descriptions in
+  action.yml and the test header fixed. A fresh reader traced
+  a PR through the new layout to verify.
 
 ## Operating notes
 

@@ -9,9 +9,8 @@ Python 3 standard library only."""
 import json
 import re
 
-from core.decide import ESCALATION_COMMENT, VERSION
+from core.decide import CLAUDE_ESCALATION_COMMENT, VERSION
 from core.rules import GENERIC_LABELS
-
 
 BAND_DOTS = {"high": "🔴", "mid": "🟡", "low": "🟢"}
 
@@ -49,6 +48,11 @@ def marker_body(
         lvl = d.get("review_level_name") or ""
         # v2.4.0 verdict-line coherence (recheck v4/v5 finding):
         # "Deep review required · L1 (Codex general)" reads as a
+        # contradiction, because the tier can rise on breakage
+        # alone while the level only rises on a Codex post, the
+        # L3 gate, or an owner condition (24 of 62 Deep tiers in
+        # v5 sat at L1). The numeric level stays what it is; the
+        # line now says where the deep review comes from.
         if d["ship_tier"] == "Deep review required" and d.get("review_level") == 1:
             lvl += " + human deep review"
         lines.append(
@@ -95,6 +99,8 @@ def marker_body(
     lines.append(sec)
     # Codex DELIVERY state (v2.3.0): "requested" was a lie on
     # non-PAT repos, where a bot-authored standalone comment
+    # triggers nothing (0 of 40 delivered in the v3 recheck).
+    # Say who posted it and what that means.
     if codex_now or d.get("codex_posted_before") or escalated:
         if codex_state:
             safe = str(codex_state).replace("`", "'").replace("\n", " ")[:40]
@@ -154,7 +160,7 @@ def marker_body(
             )
     if escalated:
         # Body rebuilt from scratch per render: exactly one section.
-        lines.extend(escalation_section(d))
+        lines.extend(codex_section(d))
     themes = d.get("themes") or []
     eff = d.get("effort")
     lines.append(
@@ -200,6 +206,8 @@ def marker_body(
 
 # Deterministic matcher for a repo's user-facing label (must exist in
 # the live list; never invented). Names match the full pattern;
+# descriptions match only explicit phrases, so a stray "UI" in an
+# area label's description cannot hijack the pick.
 USER_FACING_NAME_RE = re.compile(
     r"user[- ]?facing|customer[- ]?facing|end[- ]?user|front[- ]?end"
     r"|\bux\b|\bui\b",
@@ -242,44 +250,7 @@ def _code_span(text):
     return "`" + text.replace("`", "'").replace("\r", " ").replace("\n", " ") + "`"
 
 
-def codex_focus(d):
-    """Codex trigger comment body: the exact trigger string verbatim
-    on line 1 (so the mention parses as the review request, not a
-    free-form task), then Jev's specific concerns in the SAME comment
-    (owner correction 2026-10-28: less auto, more specific).
-
-    Since v2.1.0 the trigger ships via escalation_section() inside
-    the sticky; this stays as the reference rendering for it."""
-    lines = ["@codex security review", "", "Jev context for this review:"]
-    band = d.get("security_band") or "unknown"
-    p = d.get("p_security_jev")
-    ptxt = f"{p:.2f}" if isinstance(p, (int, float)) else "n/a"
-    sec = f"- Security: band {band}, P {ptxt}"
-    blast = d.get("blast_radius")
-    if blast is not None:
-        sec += f", blast radius {blast} of 5"
-    cat = d.get("security_category")
-    if cat and cat != "none":
-        sec += f", area: {cat}"
-    lines.append(sec)
-    files = []
-    for h in (d.get("layer1") or {}).get("hits") or []:
-        if h.get("kind") == "path" and h.get("match") not in files:
-            files.append(h["match"])
-    if files:
-        lines.append(
-            "- Files of concern: " + ", ".join(_code_span(f) for f in files[:5])
-        )
-    elif d.get("top_areas"):
-        lines.append(
-            "- Areas of concern: " + ", ".join(_code_span(a) for a in d["top_areas"])
-        )
-    if d.get("perf_flag"):
-        lines.append("- Performance risk also flagged by Jev")
-    return "\n".join(lines)
-
-
-def escalation_section(d):
+def codex_section(d):
     """The Codex escalation block inside the sticky (v2.1.0, owner
     call 2026-10-28): the trigger rides in the sticky instead of a
     separate bot comment Codex ignores. The trigger string is an
@@ -325,7 +296,7 @@ def escalation_section(d):
     return lines
 
 
-def escalation_comment(d):
+def claude_escalation_comment(d):
     """The would-be deep-review comment text (record-only mode: built
     and logged, never posted). Review-only instruction first, then
     Jev's specific concerns as the reviewer's focus list."""
@@ -344,7 +315,7 @@ def escalation_comment(d):
     if d.get("themes"):
         concerns.append("themes: " + ", ".join(d["themes"]))
     focus = " Focus on: " + "; ".join(concerns) + "." if concerns else ""
-    return ESCALATION_COMMENT + focus
+    return CLAUDE_ESCALATION_COMMENT + focus
 
 
 # The hidden marker comment: the sticky's own state.
@@ -439,4 +410,38 @@ def codex_security_state(comments):
                 return val
         elif isinstance(sr, str) and sr:
             return sr
+    return None
+
+
+def standalone_delivered(comments, state):
+    """True when the sibling's escalation was DELIVERABLE: its
+    marker claims the post, and the standalone trigger comment
+    itself is human-authored. A bot-authored standalone sets the
+    same marker flags but triggers nothing (Codex ignores bot
+    mentions), so a bot-posted sibling must never suppress a
+    later sibling whose post would actually land."""
+    if not (state.get("codex_posted") or state.get("codex_standalone_posted")):
+        return False
+    for c in comments or []:
+        if (c.get("body") or "").strip() != "@codex security review":
+            continue
+        author = (c.get("user") or {}).get("login") or ""
+        if author and not author.endswith("[bot]"):
+            return True
+    return False
+
+
+def trigger_author(comments):
+    """Author of the existing standalone trigger comment, or
+    None. The delivery identity for an earlier request comes
+    from THIS comment, never from the current run's credential:
+    a human trigger posted before the PAT reached a repo is
+    delivered even when today's run has no PAT, and a bot
+    trigger stays undelivered even after a PAT arrives."""
+    for c in comments or []:
+        if (c.get("body") or "").strip() != "@codex security review":
+            continue
+        author = (c.get("user") or {}).get("login") or ""
+        if author:
+            return author
     return None
