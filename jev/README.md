@@ -1,12 +1,12 @@
 # Jev PR tagging
 
-`jev_tag.py` is the fleet's Jev decision-model tagging step. It
+`run.py` is the fleet's Jev decision-model tagging step. It
 runs as its own `Jev tagging` job in wired repos' `qodo-review.yml`
 (canonical wiring: webuildstuffio/gh-actions-and-skills, current
 v3.9.7), in parallel with the pr-agent job, so its labels, security
 trigger, and sticky comment land independently of the suggestions
-run. Decision logic lives in `jev_lib.py`; the module map is in
-[../docs/INDEX.md](../docs/INDEX.md).
+run. Decision logic lives in `core/decide.py`; the file map is
+the appendix of [../docs/PRODUCT-BRIEF.md](../docs/PRODUCT-BRIEF.md).
 
 For one PR, the step:
 
@@ -110,7 +110,7 @@ retired.
 
 To ship a Jev change:
 
-1. Edit here, on a branch. Bump `VERSION` in `jev_lib.py` for any
+1. Edit here, on a branch. Bump `VERSION` in `core/decide.py` for any
    decision-logic change, and the header version in
    `jev/action.yml` when the carried logic version changes.
 2. Run all four self-test suites (below) and `ruff check` plus
@@ -131,16 +131,14 @@ Self-tests (offline, no network, no keys; each exits non-zero on
 any FAIL):
 
 ```bash
-python3 jev/jev_tag_test.py    # main suite
-python3 jev/jev_v23_test.py    # v2.3.0 package
-python3 jev/jev_v24_test.py    # v2.4.0 package
-python3 jev/jev_v241_test.py   # v2.4.1 instrumentation
+python3 jev/tests/test_behaviour.py    # main suite
+python3 jev/tests/test_regressions.py  # wave/tiers, test-gap corpus, marker persistence
 ```
 
 ## Version history
 
-`VERSION` in `jev_lib.py` is the decision-logic version (currently
-v2.5.0). The marker state schema stays `jev-tag:v1` across all of
+`VERSION` in `core/decide.py` is the decision-logic version (currently
+v2.6.0). The marker state schema stays `jev-tag:v1` across all of
 these; new marker fields are additive only. The packaging version
 (jev-action, header of `jev/action.yml`, currently v1.4.0) bumps
 when the carried logic version changes; the packaging itself has
@@ -196,3 +194,13 @@ not changed since v1.0.0.
   label constants deduped into jev_layer1, the dead duplicate
   snippet constants removed from jev_sheet, tracked `__pycache__`
   removed from git, and this docs consolidation.
+- v2.6.0 (2026-12-11): reorganization and consolidation, no
+  behaviour change. The flat jev_*.py modules moved into
+  core/, transport/ and output/ with job-clear names (run.py is
+  the entry point); thin modules merged (marker into sticky,
+  ship tiers into decide, the two HTTP clients into
+  transport/api.py, state assembly into questions); the
+  version-named test suites merged into test_behaviour.py and
+  test_regressions.py; comments cut roughly in half; the
+  pr-agent-settings jev copy deleted (that repo now uses this
+  action by pin like every other adopter).

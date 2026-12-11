@@ -1,29 +1,10 @@
 #!/usr/bin/env python3
 """Jev PR tagging: the entry point the composite action runs.
 
-Purpose: for one PR, gather state through the GitHub API, run the
-deterministic Layer 1 rules, ask Jev the label job sheet plus a
-dedicated security sheet (two calls through jev_call), then apply
-schema-v4.2 labels to the PR and its linked issue and maintain the
-sticky comment. It runs as its own Jev tagging job, first in the
-review wiring, so its labels and sticky land before other
-reviewers read the PR.
-Security escalation: when the post rule fires, the trigger is
-rendered inside the sticky AND posted once as a standalone
-`@codex security review` comment, the shape Codex answers. The
-standalone dedupe keys on codex_standalone_posted plus a comment
-scan, not the legacy v2.1.0 flag. Sticky writes use the
-JEV_MENTION_PAT token when the wiring provides one, so the mention
-is authored by a connected Codex user; without it the step falls
-back to GITHUB_TOKEN.
-Guardrails: Jev only upgrades security; the step never removes a
-label; human-removed labels are never re-added (marker comment);
-priority is clamped by repo tier; fail-open (warning + exit 0) so
-it can never break the review job.
-Inputs: GITHUB_TOKEN, OPENROUTER_API_KEY, JEV_MENTION_PAT
-(optional), CLI args from jev/action.yml.
-Outputs: labels, the sticky comment, at most one standalone Codex
-trigger, and a JSON decision record on stdout.
+For one PR: gather state, run Layer 1 rules, ask Jev the label
+sheet plus a dedicated security sheet, apply labels, maintain
+the sticky, post at most one standalone Codex trigger.
+Guardrails and env are documented in jev/README.md.
 Python 3 standard library only."""
 
 import argparse
@@ -32,44 +13,49 @@ import os
 import re
 import sys
 
-from jev_lib import (
-    REVIEW_LEVEL_NAMES,
-    SECURITY_QUESTION_KEYS,
-    TIERS,
-    JevError,
-    build_questions,
-    build_security_state,
-    build_state,
-    call_jev,
+from core.decide import (
     decide,
-    layer1,
     plan_labels,
+)
+from core.questions import (
+    SECURITY_QUESTION_KEYS,
+    build_questions,
     security_questions,
+)
+from core.rules import (
+    TIERS,
+    layer1,
+)
+from core.decide import (
+    REVIEW_LEVEL_NAMES,
     wave_dedupe_applies,
 )
-from jev_present import escalation_comment, marker_body
-from jev_marker import MARKER_RE as MARKER_RE
-from jev_marker import codex_security_state as codex_security_state
-from jev_marker import find_marker as find_marker
-from jev_gh import GH_API as GH_API
-from jev_gh import Gh as Gh
-from jev_gh import GhError as GhError
-from jev_wave import find_wave_leader as find_wave_leader
-from jev_wave import standalone_delivered as standalone_delivered
-from jev_wave import trigger_author as trigger_author
-from jev_present import match_user_facing_label
+from core.questions import (
+    build_security_state,
+    build_state,
+)
+from transport.api import (
+    JevError,
+    call_jev,
+)
+from output.sticky import (
+    escalation_comment,
+    marker_body,
+)
+from output.sticky import codex_security_state
+from output.sticky import find_marker
+from transport.api import Gh
+from transport.api import GhError
+from transport.wave_search import find_wave_leader
+from transport.wave_search import trigger_author
+from output.sticky import match_user_facing_label
 
-# Re-exports for the tests, which import these from jev_tag.
-from jev_present import codex_focus as codex_focus
-from jev_present import escalation_section as escalation_section
+# Re-exports for the tests, which import these from run.
 
 
 def warn(msg):
     """Emit a workflow warning annotation (fail-open surface)."""
     print(f"::warning::jev-tag: {msg}", file=sys.stderr)
-
-
-# ---------------------------------------------------------------- GitHub
 
 
 def parse_linked_issue(body):
@@ -149,9 +135,6 @@ def fetch_bundle(gh, repo, pr_number, workdir):
             bundle[key] = ""
     # The repo's live label list, fetched ONCE per run: it feeds the
     # Jev prompt (specialty picks may only come from it), decide()'s
-    # specialty intersection, and the apply-side label guard. A failed
-    # fetch is fail-open: repo_labels stays None and every consumer
-    # falls back to the generic v4.2 set with no guard filtering.
     bundle["repo_labels"] = None
     try:
         raw_labels = gh.get_all(f"/repos/{repo}/labels")
@@ -211,10 +194,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
 
     # Repo label guard: the repo's live label list (fetched once in
     # fetch_bundle) filters the DESIRED set before planning, so a
-    # label the repo lacks can neither be applied nor consume a
-    # schema cap slot. Missing labels are footnoted, never an error.
-    # Fail-open: no list (fetch failed, or an empty list, which no
-    # real fleet repo has) means no filtering, as before the guard.
     live_labels = bundle.get("repo_labels")
     live_names = None
     if isinstance(live_labels, list) and live_labels:
@@ -277,12 +256,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
 
     # Codex security trigger: once only, deduped against any existing
     # mention in the PR comments (marker comments excluded). The
-    # Codex connector's own summary comment quotes the trigger phrase
-    # in its help boilerplate (Comment "@codex security review"),
-    # which is not a request: comments from that bot, and any comment
-    # carrying its summary markers, never count as a mention. (Live
-    # false positive on the first apply-mode PRs, 2026-10-28: the
-    # boilerplate suppressed the post on every high-band PR.)
     def is_codex_boilerplate(c):
         body = c.get("body") or ""
         author = (c.get("user") or {}).get("login") or ""
@@ -301,29 +274,11 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     d["codex_posted_before"] = bool(state["codex_posted"] or already_mentioned)
     # Standalone delivery dedupes on its OWN state, never on the
     # legacy flag: a v2.1.0 marker has codex_posted=true from the
-    # in-sticky mention alone, which Codex ignores, so letting that
-    # flag suppress the standalone post silently dropped the
-    # security review for every PR escalated under v2.1.0
-    # (pr-agent-actions #2).
     d["codex_standalone_before"] = bool(
         state["codex_standalone_posted"] or already_mentioned
     )
     # v2.1.0: the trigger renders into the sticky below;
     # state["codex_posted"] in that sticky keeps it one-shot, and
-    # a failed sticky write never persists the state, so the next
-    # run retries the escalation.
-    # v2.2.0: the in-sticky mention alone is IGNORED by Codex
-    # (proven: embedded mentions delivered 0 reviews, including
-    # owner-authored ones; a standalone comment containing only
-    # the trigger line fired a completed review in minutes on
-    # repo-review #680 and megahealth #131). So an escalation now
-    # ALSO posts one standalone comment whose entire content is
-    # the trigger line, through the mention PAT client when wired
-    # (the proven identity), else the workflow token. The
-    # standalone goes FIRST: if it fails, the one-shot stays
-    # unspent and the sticky renders without the section; if it
-    # lands but the sticky then fails, the next run's dedupe scan
-    # sees the standalone comment and never reposts it.
     codex_now = bool(d["codex_post"] and not d["codex_standalone_before"])
     standalone_ok = False
     if codex_now:
@@ -355,11 +310,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     state["review_level"] = d.get("review_level")
     # v2.4.0 additive marker fields: the effort distribution, so
     # a future recheck can refit the abstention bar (P5) from
-    # recorded winner probability + margin instead of the applied
-    # label alone. Additive only; old markers parse unchanged.
-    # Set-or-clear: a rerun whose current decision lacks the value
-    # must not leave the previous run's value in the marker, or the
-    # recorded (effort_p, effort_margin) pair mixes two decisions.
     if isinstance(d.get("effort_p"), (int, float)):
         state["effort_p"] = round(float(d["effort_p"]), 3)
     else:
@@ -370,14 +320,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
         state.pop("effort_margin", None)
     # v2.4.1 additive marker fields: the owner-decision,
     # owner-mustdo and perf-risk winner probabilities, persisted
-    # for the same reason as the effort pair above. The 0.90
-    # owner bar and the 0.70 perf bar act on these numbers, but
-    # while decide() discarded them no recheck corpus could
-    # judge either bar (threshold audit 2026-12-04: zero owner
-    # labels in 386 judged PRs, probabilities recorded nowhere).
-    # Same set-or-clear contract; the bars and every behaviour
-    # they drive are unchanged, and the fields live only in the
-    # hidden marker, never in the rendered sticky.
     for key in ("p_owner_decision", "p_owner_mustdo", "p_perf_risk"):
         if isinstance(d.get(key), (int, float)):
             state[key] = round(float(d[key]), 3)
@@ -416,8 +358,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     )
     # A first marker also posts when nothing was applied but the run
     # has something a reviewer must see (perf/readiness/impact flags,
-    # skipped labels, a would-fire escalation); otherwise those
-    # warnings would stay invisible until some later label change.
     show_worthy = bool(
         applied_pr
         or applied_issue
@@ -434,12 +374,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     )
     # Sticky writes are author-bound: only a comment's author can
     # edit it, so the client follows the marker's author, not
-    # whichever tokens exist (Kody finding, PR #34: a PAT PATCH of
-    # a bot-authored sticky 403s, state never persists, and the
-    # escalation retries forever). Legacy bot stickies are PATCHed
-    # on the workflow token; an escalation firing on one instead
-    # supersedes it with a fresh owner sticky (a trigger inside a
-    # bot comment is ignored) and deletes the old one best-effort.
     marker_author = ((marker_comment or {}).get("user") or {}).get("login")
     comments_url = f"/repos/{repo}/issues/{pr_no}/comments"
     write_ok, used = False, None
@@ -480,8 +414,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
                     raise
                 # PAT cannot write here (repo-scoped token; /user
                 # proved nothing about this repo). A bot sticky
-                # persists state + warnings, and no trigger rides
-                # this render, so the one-shot is not spent.
                 gh.call("POST", comments_url, {"body": body})
                 used = gh
             write_ok = True
@@ -500,9 +432,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     return out
 
 
-# ---------------------------------------------------------------- Main
-
-
 def run(repo, pr_number, mode, workdir):
     """Run the full tagging pass for one PR; returns the record."""
     record = {"repo": repo, "pr": pr_number, "mode": mode}
@@ -514,8 +443,6 @@ def run(repo, pr_number, mode, workdir):
     gh = Gh(token)
     # Mention identity (v2.1.0): with JEV_MENTION_PAT wired, the
     # sticky (and the Codex mention in it) is owner-authored. The
-    # login is resolved from the token so owner markers can be
-    # trusted later; any failure degrades to the workflow token.
     mention_gh, mention_login = None, None
     mention_token = (os.environ.get("JEV_MENTION_PAT") or "").strip()
     if mention_token:
@@ -557,11 +484,6 @@ def run(repo, pr_number, mode, workdir):
         warn(str(exc))
     # v2.2.0 dedicated security call: the security questions are
     # re-asked on a snippet-enriched state, and ITS answers govern
-    # the security band, warrant, and escalation concurrence in
-    # decide(). A failed security call (after its own retries)
-    # falls back to the main call's security answers: degraded
-    # security judgment, never a degraded run. Disable with
-    # JEV_SECURITY_CALL=0.
     record["jev_security_call"] = "skipped"
     if jev is not None and os.environ.get("JEV_SECURITY_CALL", "1") != "0":
         try:
@@ -597,9 +519,6 @@ def run(repo, pr_number, mode, workdir):
     d = decide(bundle, l1, jev, prior=prior)
     # v2.3.0 wave dedupe (G8): suppress the standalone post when
     # an earlier same-title, same-file-set PR in another repo
-    # already posted within ~24h. Labels and the stamp are
-    # untouched; critical hits always post. Fail-open on any
-    # search failure: no leader, post as before.
     record["wave_dedupe"] = "not-applicable"
     if wave_dedupe_applies(d, l1):
         try:

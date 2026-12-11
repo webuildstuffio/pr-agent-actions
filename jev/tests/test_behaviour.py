@@ -4,38 +4,56 @@
 Run: python3 jev_tag_test.py — exits non-zero on any FAIL.
 """
 
+import os as _os
+import sys as _sys
+
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+
+
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from jev_lib import (
-    STATE_BUDGET,
+from core.decide import (
     VERSION,
-    JevError,
-    build_questions,
-    build_security_state,
-    build_state,
-    call_jev,
     clamp_priority,
     decide,
-    docs_only,
-    layer1,
     plan_labels,
-    repo_specialties,
+)
+from core.questions import (
+    build_questions,
     security_questions,
 )
-from jev_tag import (
+from core.rules import (
+    docs_only,
+    layer1,
+    repo_specialties,
+)
+from core.questions import (
+    STATE_BUDGET,
+    build_security_state,
+    build_state,
+)
+from transport.api import (
+    JevError,
+    call_jev,
+)
+from transport.api import (
     Gh,
     GhError,
-    apply_decision,
+)
+from output.sticky import find_marker
+from output.sticky import (
     codex_focus,
     escalation_comment,
     escalation_section,
-    find_marker,
-    match_user_facing_label,
     marker_body,
+    match_user_facing_label,
+)
+from run import (
+    apply_decision,
     parse_linked_issue,
 )
 
@@ -1400,7 +1418,7 @@ def v21_tests():
         print(("PASS " if cond else "FAIL ") + name)
         ok = ok and bool(cond)
 
-    check("version is 2.5.0", VERSION == "2.5.0")
+    check("version is 2.6.0", VERSION == "2.6.0")
     auth_hit = {
         "kind": "path",
         "match": "src/auth/login.ts",

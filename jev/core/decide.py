@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
-"""Jev decision library: decide() and plan_labels().
+"""decide(): turn rule hits plus model probabilities into labels.
 
-Purpose: combine Layer 1 rule hits with the model's probability
-distribution into label decisions for one PR and its linked issue.
-This module is the re-export hub for the split modules (layer1,
-sheet, call, ship, state, present, marker), so callers import from
-here as they did before the v2.2.0 split.
-Inputs: the state bundle from jev_state and Jev response dicts.
-Outputs: decision records and label plans; no I/O of its own.
-Pipeline: the judgment core, called by jev_tag between the API
-calls and the presentation layer.
+Thresholds the full distribution, applies the security warrant
+gate, clamps priority by repo tier, derives the ship tier and
+review level, and groups same-wave PRs. No I/O.
 Python 3 standard library only."""
 
-# Re-exports (v2.2.0 module split): jev_tag.py and the tests
-# import these names from jev_lib, as they did before the split.
-from jev_layer1 import GENERIC_LABELS as GENERIC_LABELS
-from jev_layer1 import (
+import re
+from datetime import datetime, timezone
+
+
+# Re-exports: run.py and the tests import these from here.
+from core.rules import (
     SCHEMA_EFFORTS,
     SCHEMA_PRIORITIES,
     SCHEMA_THEMES,
@@ -25,37 +21,8 @@ from jev_layer1 import (
     repo_specialties,
     test_gap,
 )
-from jev_layer1 import SPECIALTY_CAP as SPECIALTY_CAP
-from jev_layer1 import SPECIALTY_MIN as SPECIALTY_MIN
-from jev_layer1 import TIERS as TIERS
-from jev_layer1 import layer1 as layer1
-from jev_sheet import QUESTIONS as QUESTIONS
-from jev_sheet import SECURITY_QUESTION_KEYS as SECURITY_QUESTION_KEYS
-from jev_sheet import build_questions as build_questions
-from jev_sheet import security_questions as security_questions
-from jev_call import JEV_MODEL as JEV_MODEL
-from jev_call import JEV_URL as JEV_URL
-from jev_call import JevError as JevError
-from jev_call import call_jev as call_jev
-from jev_ship import L3_BUDGET_FLEET_DAY as L3_BUDGET_FLEET_DAY
-from jev_ship import L3_BUDGET_REPO_DAY as L3_BUDGET_REPO_DAY
-from jev_ship import REVIEW_LEVEL_NAMES as REVIEW_LEVEL_NAMES
-from jev_ship import SHIP_CONFIDENTLY as SHIP_CONFIDENTLY
-from jev_ship import SHIP_DEEP as SHIP_DEEP
-from jev_ship import SHIP_OWNER as SHIP_OWNER
-from jev_ship import SHIP_STANDARD as SHIP_STANDARD
-from jev_ship import l3_budget_ok as l3_budget_ok
-from jev_ship import normalize_title as normalize_title
-from jev_ship import pick_wave_leader as pick_wave_leader
-from jev_ship import ship_tier_and_level as ship_tier_and_level
-from jev_ship import wave_dedupe_applies as wave_dedupe_applies
-from jev_ship import wave_key as wave_key
-from jev_state import SNIPPET_PER_FILE as SNIPPET_PER_FILE
-from jev_state import SNIPPET_TOTAL_BUDGET as SNIPPET_TOTAL_BUDGET
-from jev_state import STATE_BUDGET as STATE_BUDGET
-from jev_state import build_security_state as build_security_state
-from jev_state import build_state as build_state
-from jev_state import trunc_bytes as trunc_bytes
+from core.rules import SPECIALTY_CAP
+from core.rules import SPECIALTY_MIN
 
 OWNER_LABEL_MIN = 0.90  # noul needed for owner-decision / -mustdo
 THEME_MIN = 0.30  # min choice probability per applied theme
@@ -64,14 +31,9 @@ EFFORT_MIN = 0.60  # min probability to apply an effort label
 SEC_HIGH = 0.80  # P(security) high band
 SEC_MID = 0.40  # P(security) mid band
 
-# Step version (NOT the marker state schema, which stays
-# jev-tag:v1). The full per-version history lives in
-# jev/README.md under Version history; keep it there, not here.
-# v2.5.0 (2026-12-11) = cleanup release with no behaviour
-# change: ships the standalone-Codex dedupe fix that landed on
-# main without a bump in PR #8, plus ruff formatting, header
-# docstrings, deduped constants, and the docs consolidation.
-VERSION = "2.5.0"
+# Step version (the marker schema stays jev-tag:v1).
+# History: jev/README.md, Version history.
+VERSION = "2.6.0"
 
 ESCALATION_MODE = "record-only"
 ESCALATION_COMMENT = (
@@ -86,11 +48,8 @@ PERF_FLAG_MIN = 0.70  # P(perf risk) at/above this flags the PR
 ISSUE_READY_LOW_MAX = 0.40  # P(issue ready) below this flags the issue
 USER_IMPACT_MIN = 0.50  # min choice probability to act on impact
 # The user-facing matcher and the comment-text builders live in
-# jev_tag.py (presentation); decide() consumes the caller's
+# run.py (presentation); decide() consumes the caller's
 # precomputed bundle["user_facing_label"] instead.
-
-
-# -------------------------------------------------------------- Decide
 
 
 def top_choice(answer):
@@ -144,10 +103,6 @@ def decide(bundle, l1, jev, prior=None):
 
     # --- security band
     # A human-applied type:security on the PR or its linked issue is a
-    # deterministic security floor: Jev must never downgrade it, so it
-    # bands like a Layer 1 hit even when Jev is low or unavailable.
-    # Labels the step itself applied (in `prior`) do not count, or a
-    # mid-band self-application would self-escalate on the next run.
     def self_applied(scope):
         if not prior:
             return set()
@@ -179,19 +134,10 @@ def decide(bundle, l1, jev, prior=None):
     d["layer1_hard"] = l1_hard
     # Security decisions key off security_hard, not any hard hit:
     # a tech-only data-PII hit (d1 / migration / .sql) is evidence
-    # for Jev but must not band, warrant or post on its own
-    # (folio-app #3118). Fixtures built before security_hard
-    # existed fall back to hard.
     l1_sec = bool(l1.get("security_hard", l1.get("hard")))
     d["layer1_security_hard"] = l1_sec
     # v2.2.0 docs-only gate: when every changed file is prose and
     # no pasted-secret detection fires, the MODEL route alone can
-    # neither band the PR nor warrant the security type nor post
-    # Codex: prose ABOUT security practices, baselines, or review
-    # policy is not a security change (7 of the 20 residual healthy
-    # errors in the 2026-11-04 dive, one replicated docs family
-    # stamped at P 0.60-0.77). Layer 1 and human warrants are
-    # deterministic and unaffected.
     docs_gate = (
         bool(docs_only(bundle))
         and not l1["critical"]
@@ -215,15 +161,6 @@ def decide(bundle, l1, jev, prior=None):
     d["security_category"] = cat if cat in SEC_CATEGORIES else None
     # The Codex post (v2.2.0): the pre-2.2.0 rule fired on ANY
     # security-hard Layer 1 hit alone, which is where the false
-    # positives concentrated (healthy trigger precision 58.0%).
-    # The post now requires MODEL CONCURRENCE: the (dedicated
-    # security call's) P(security) at SEC_MID or more, on top of a
-    # post route (Layer 1 security hit, high P, or mid P with
-    # blast >= 4). A critical-filename hit (.env, key material)
-    # posts without concurrence: deterministic, model-independent.
-    # The human-label floor raises the band for labels, but does
-    # not post on its own, and must never suppress an escalation
-    # Jev earned.
     concurrence = p_sec is not None and p_sec >= SEC_MID
     d["codex_concurrence"] = bool(concurrence)
     post_route = (
@@ -238,27 +175,6 @@ def decide(bundle, l1, jev, prior=None):
     d["codex_post"] = codex_post
     # The security TYPE needs its own warrant, stricter than the
     # band. It comes from exactly two sources: (a) a Layer 1
-    # SECURITY hard PATH hit (or the human-label floor), or (b)
-    # Jev's own verdict with category agreement: a
-    # mid-band-or-higher probability whose own security_category
-    # answer is a real category, not "none". A bare mid-band
-    # probability with category "none" (folio-app #3109) applied
-    # type:security to a non-security PR in apply mode, and the
-    # type then cascaded into the flagship priority floor. Jev's
-    # secrets_in_text at high is a direct detection of pasted
-    # secret material and also warrants.
-    # v2.4.0 adds source (c): a fired Codex post. The post rule is
-    # the stricter gate (route + concurrence, or a critical hit),
-    # so a PR that earns a security review carries the type: the
-    # pre-2.4.0 split escalated torontocrimescore.com #437/#439/
-    # #449 (SigV4 signing and XSS fixes at P 0.43-0.82, category
-    # "none") without stamping them. Replay over the combined
-    # judged corpora (538 rows): 4 escalated-but-unstamped rows,
-    # 3 warranted (the Toronto three), 1 not (an escalation judges
-    # already scored a false post). This is NOT the concurrence-
-    # on-the-label rule simulated net-negative in v2.2.0 (that one
-    # REMOVED L1-only stamps); this only adds stamps where the
-    # stricter post gate already fired.
     cat_agrees = cat in SEC_CATEGORIES and cat != "none"
     sec_type_warranted = (
         l1_sec
@@ -325,13 +241,6 @@ def decide(bundle, l1, jev, prior=None):
     d["effort"] = eff if (eff in SCHEMA_EFFORTS and eff_p >= EFFORT_MIN) else None
     # v2.4.0: the winner's margin over the runner-up, recorded so
     # the P5 abstention refit can run on future rechecks. Recheck
-    # v5 could not refit the 0.60 winner-probability bar (37.9%
-    # abstention, 95.4% conditional accuracy) because NO corpus
-    # records the effort distribution: the marker and the sticky
-    # carried only the applied label. decide() now exposes the
-    # margin and apply_decision persists both numbers in the
-    # marker (additive fields). The bar itself is unchanged:
-    # no distribution data, no threshold change.
     eff_probs = sorted(
         (
             float(p)
@@ -342,14 +251,9 @@ def decide(bundle, l1, jev, prior=None):
     )
     # No recorded distribution (the model never answered, or the
     # answer carried no probabilities): top_choice's 0.0 is a
-    # synthetic default, not a measurement. Record None so apply
-    # leaves the marker field absent instead of persisting a 0.0
-    # that reads as a real answer in the refit corpus (Kody, PR 64).
     d["effort_p"] = eff_p if eff_probs else None
     # No runner-up in the distribution = no measurable margin:
     # record None (the marker field stays absent) rather than the
-    # winner's own probability, which would overstate confidence
-    # in the refit data (Qodo, PR 64).
     d["effort_margin"] = eff_probs[0] - eff_probs[1] if len(eff_probs) > 1 else None
 
     # --- owner labels (high threshold only)
@@ -357,9 +261,6 @@ def decide(bundle, l1, jev, prior=None):
     om = (answers.get("owner_mustdo") or {}).get("noul")
     # v2.4.1: normalized to float-or-None here (the perf_risk
     # pattern below) so apply_decision can persist both in the
-    # marker; an unanswered or non-numeric answer records None,
-    # never a synthetic value. The bar logic below reads the raw
-    # locals and is unchanged.
     d["p_owner_decision"] = od if isinstance(od, (int, float)) else None
     d["p_owner_mustdo"] = om if isinstance(om, (int, float)) else None
     d["owner_labels"] = []
@@ -398,14 +299,6 @@ def decide(bundle, l1, jev, prior=None):
     d["p_tests_cover_change"] = float(tc_p) if isinstance(tc_p, (int, float)) else None
     # v2.4.0 (recheck v5, the weakest v2.3.0 line: 30/51 firings
     # correct): the flag consults Jev's own changes_behavior
-    # answer. When the model itself says the PR probably does NOT
-    # change runtime behavior (P < 0.50), there is no behavior to
-    # test and the flag is suppressed: 12 of the 21 false firings
-    # in v5 (the megamem verbatim-split series, docs/comment-only
-    # and cleanup PRs) carried exactly that answer, and none of
-    # the 30 correct firings did. The Layer 1 counts stay in the
-    # record untouched; only the flag (and so the sticky line) is
-    # gated. An unanswered changes_behavior never suppresses.
     behavior_no = d["p_changes_behavior"] is not None and d["p_changes_behavior"] < 0.50
     d["test_gap_behavior_gate"] = bool(
         behavior_no
@@ -430,8 +323,6 @@ def decide(bundle, l1, jev, prior=None):
 
     # --- specialty labels: picks come only from the repo's live
     # list (the dynamic question's criteria); outside picks, or any
-    # pick when the list was never fetched, are dropped here, and
-    # the apply-side guard intersects again before posting.
     specialty_picks = []
     catalog = repo_specialties(bundle.get("repo_labels"))
     if catalog:
@@ -555,8 +446,6 @@ def decide(bundle, l1, jev, prior=None):
 
     # --- Ship tier + review level (v2.3.0, RECORD-ONLY: printed
     # in the sticky and stored in the marker/record; drives no
-    # merge behaviour, Jev still never gates a merge). The tier
-    # geometry itself lives in jev_ship.ship_tier_and_level.
     brk = d["breakage_risk"]
     deep_risk = bool(brk is not None and brk == 2 and blast is not None and blast >= 4)
     ship_tier, level = ship_tier_and_level(
@@ -584,11 +473,6 @@ def decide(bundle, l1, jev, prior=None):
         desired.append(d["user_facing_label"])
     # v2.2.0 ABSTAIN: when the model call failed (jev is None, after
     # retries), the run applies NOTHING beyond a Layer 1 security
-    # stamp. The pre-2.2.0 degraded path applied a manufactured set
-    # (tier-clamped default priority plus the stamp) that the audit
-    # scored wrong 24 of 24. The full decision stays in the record
-    # for diagnosis; only the applied set is gated, and the sticky
-    # flags the run as model-unavailable.
     d["abstained"] = jev is None
     if d["abstained"]:
         desired = [x for x in desired if x == "type:security"]
@@ -623,3 +507,149 @@ def plan_labels(desired, existing, vetoed):
         adds.append(label)
         have.add(label)
     return adds
+
+
+# Ship tiers, review levels and wave grouping.
+# Pure functions over the decision, formerly a separate
+# module; decide() is their only real caller.
+
+
+# Ship tiers (v2.3.0, record-only: printed in the sticky and
+# stored in the marker/record; drives no merge behaviour).
+SHIP_CONFIDENTLY = "Ship confidently"
+SHIP_STANDARD = "Ship after standard review"
+SHIP_DEEP = "Deep review required"
+SHIP_OWNER = "Owner must look"
+REVIEW_LEVEL_NAMES = {
+    0: "L0 (Qodo only)",
+    1: "L1 (Codex general)",
+    2: "L2 (Codex security)",
+    3: "L3 (Claude deep review, record-only)",
+    4: "L4 (Owner eyes)",
+}
+# L3 daily budget (record-only today: nothing is posted, so no
+# budget is consumed; these are the limits live mode must
+L3_BUDGET_REPO_DAY = 2
+L3_BUDGET_FLEET_DAY = 6
+
+
+def l3_budget_ok(repo_today, fleet_today):
+    """True when one more L3 post fits the daily budget."""
+    return repo_today < L3_BUDGET_REPO_DAY and fleet_today < L3_BUDGET_FLEET_DAY
+
+
+def ship_tier_and_level(
+    brk,
+    p_changes_behavior,
+    band,
+    critical,
+    owner_labels,
+    sec_type_warranted,
+    codex_post,
+    escalation_would_fire,
+    deep_risk=False,
+):
+    """(ship_tier, review_level) from the decide() inputs.
+
+    Owner must look: an owner label applied, a Layer 1 critical
+    hit, or breakage 4 on a high band. Deep review required:
+    breakage >= 3, breakage 2 with the caller-resolved deep
+    condition, or a Codex post. Ship confidently: breakage 0,
+    behavior probably unchanged, low band, no critical. Every
+    other case, including answer sets with no breakage score,
+    is Ship after standard review: that is today's default for
+    every PR, so the fallback cannot under-review anything."""
+    owner_look = bool(owner_labels or critical or (brk == 4 and band == "high"))
+    deep = bool(codex_post or deep_risk or (brk is not None and brk >= 3))
+    if owner_look:
+        tier = SHIP_OWNER
+    elif deep:
+        tier = SHIP_DEEP
+    elif (
+        brk == 0
+        and p_changes_behavior is not None
+        and p_changes_behavior < 0.40
+        and band == "low"
+        and not critical
+    ):
+        tier = SHIP_CONFIDENTLY
+    else:
+        tier = SHIP_STANDARD
+    level = 1
+    if tier == SHIP_CONFIDENTLY and not sec_type_warranted:
+        level = 0
+    if codex_post:
+        level = max(level, 2)
+    if escalation_would_fire:
+        level = max(level, 3)
+    if owner_look:
+        level = 4
+    return tier, level
+
+
+def normalize_title(title):
+    """Wave-family title key: case/punctuation-insensitive."""
+    return re.sub(
+        r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (title or "").lower())
+    ).strip()
+
+
+def wave_key(title, paths):
+    """Grouping key for wave dedupe: normalized title + sorted paths."""
+    return (normalize_title(title), tuple(sorted(paths or [])))
+
+
+def _parse_ts(text):
+    """Parse an ISO timestamp to aware UTC, or None."""
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).astimezone(
+            timezone.utc
+        )
+    except ValueError:
+        return None
+
+
+def pick_wave_leader(candidates, self_ref, title, paths, created_at, window_hours=24):
+    """The earliest already-posted wave sibling, or None.
+
+    `candidates` are plain dicts {repo, number, title, paths,
+    created_at, posted}. A sibling must share the wave key
+    (normalized title + identical file-path set), be in a
+    DIFFERENT repo (a wave is a cross-repo family; a same-repo
+    twin is a duplicate PR, not a wave sibling), have been
+    created earlier (ties break on repo/number so the leader is
+    deterministic), sit inside the window, and have actually
+    posted its standalone Codex comment: a sibling that never
+    escalated is not a leader, this PR is."""
+    key = wave_key(title, paths)
+    self_time = _parse_ts(created_at)
+    if self_time is None:
+        return None
+    best = None
+    for c in candidates or []:
+        ref = (c.get("repo"), c.get("number"))
+        if ref == self_ref or ref[0] == self_ref[0] or not c.get("posted"):
+            continue
+        if wave_key(c.get("title"), c.get("paths")) != key:
+            continue
+        t = _parse_ts(c.get("created_at"))
+        if t is None:
+            continue
+        delta = (self_time - t).total_seconds()
+        if delta < 0 or delta > window_hours * 3600:
+            continue
+        if delta == 0 and ref >= self_ref:
+            continue
+        rank = (t, str(ref[0]), ref[1] or 0)
+        if best is None or rank < best[0]:
+            best = (rank, {"repo": c.get("repo"), "number": c.get("number")})
+    return best[1] if best else None
+
+
+def wave_dedupe_applies(d, l1):
+    """Dedupe may suppress a post only when the post rule fired
+    and no Layer 1 critical hit exists: critical hits always
+    post, dedupe or not."""
+    return bool(d.get("codex_post") and not (l1 or {}).get("critical"))

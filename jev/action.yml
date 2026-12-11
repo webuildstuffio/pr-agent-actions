@@ -1,16 +1,17 @@
-# jev-action v1.4.0 (2026-12-11)
+# jev-action v1.5.0 (2026-12-11)
 #
 # Composite-action packaging of the Jev PR tagging step (jev-tag
-# v2.5.0 logic). Wired repos load this action with `uses:` at a
+# v2.6.0 logic). Wired repos load this action with `uses:` at a
 # full 40-char commit SHA, served to the job's own GITHUB_TOKEN
 # under this repo's organization Actions access level; the
 # full-SHA pin is the integrity mechanism.
 #
-# v1.4.0 carries jev-tag v2.5.0: the standalone-Codex dedupe fix
-# from PR #8 (it landed on main without a version bump) plus a
-# no-behaviour-change cleanup. Packaging is unchanged from
-# v1.0.0. Earlier packaging and logic history: docs/INDEX.md
-# and jev/README.md (Version history).
+# v1.5.0 carries jev-tag v2.6.0: a file reorganization and
+# consolidation only (modules grouped into core/, transport/
+# and output/ with job-clear names, thin modules merged, the
+# version-named test suites merged into two behaviour suites).
+# No behaviour change. Packaging is unchanged from v1.0.0.
+# History: jev/README.md (Version history).
 name: Jev PR tagging
 description: >-
   Layer 1 path rules plus one Jev Decisions API request label the
@@ -85,13 +86,13 @@ runs:
           export JEV_MENTION_PAT="$JEV_INPUT_MENTION_PAT"
         fi
         # No trailing "|| true" here (deliberate, v1.0.0):
-        # jev_tag.main() already fails open internally for every
+        # run.main() already fails open internally for every
         # handled error (missing token, gather failure, model
         # failure -> degraded sticky) and returns 0. A non-zero
         # exit therefore means the script could not run at all
         # (missing interpreter or files), which must fail the step
         # so the caller's failure-visibility step can post the
         # failed "Jev tagging" check instead of passing silently.
-        python3 "${{ github.action_path }}/jev_tag.py" \
+        python3 "${{ github.action_path }}/run.py" \
           --repo "$GITHUB_REPOSITORY" \
           --pr "$pr" --mode "$mode"

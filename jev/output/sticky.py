@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
-"""Presentation: the sticky comment and Codex trigger text.
+"""The sticky comment: rendering plus its hidden marker state.
 
-Purpose: render the sticky comment body, the in-sticky escalation
-section, the standalone Codex trigger comment, and match the
-user-facing label names.
-Inputs: a decision record from jev_lib.decide().
-Outputs: comment body strings; the sticky layout is a tested
-contract, so rendering changes need the byte-identical checks in
-the test suites to keep passing.
-Pipeline: last stage before jev_tag posts to GitHub.
+The marker carries one-shot state (human vetoes, delivery
+flags, persisted winner probabilities) across runs. The
+visible layout is a tested contract.
 Python 3 standard library only."""
 
 import json
 import re
 
-from jev_lib import ESCALATION_COMMENT, GENERIC_LABELS, VERSION
+from core.decide import ESCALATION_COMMENT, VERSION
+from core.rules import GENERIC_LABELS
 
 
 BAND_DOTS = {"high": "🔴", "mid": "🟡", "low": "🟢"}
@@ -53,11 +49,6 @@ def marker_body(
         lvl = d.get("review_level_name") or ""
         # v2.4.0 verdict-line coherence (recheck v4/v5 finding):
         # "Deep review required · L1 (Codex general)" reads as a
-        # contradiction, because the tier can rise on breakage
-        # alone while the level only rises on a Codex post, the
-        # L3 gate, or an owner condition (24 of 62 Deep tiers in
-        # v5 sat at L1). The numeric level stays what it is; the
-        # line now says where the deep review comes from.
         if d["ship_tier"] == "Deep review required" and d.get("review_level") == 1:
             lvl += " + human deep review"
         lines.append(
@@ -104,8 +95,6 @@ def marker_body(
     lines.append(sec)
     # Codex DELIVERY state (v2.3.0): "requested" was a lie on
     # non-PAT repos, where a bot-authored standalone comment
-    # triggers nothing (0 of 40 delivered in the v3 recheck).
-    # Say who posted it and what that means.
     if codex_now or d.get("codex_posted_before") or escalated:
         if codex_state:
             safe = str(codex_state).replace("`", "'").replace("\n", " ")[:40]
@@ -209,12 +198,8 @@ def marker_body(
     return f"<!-- jev-tag:v1 {payload} -->\n" + "\n".join(lines)
 
 
-# ------------------------------------------------------- Presentation
-
 # Deterministic matcher for a repo's user-facing label (must exist in
 # the live list; never invented). Names match the full pattern;
-# descriptions match only explicit phrases, so a stray "UI" in an
-# area label's description cannot hijack the pick.
 USER_FACING_NAME_RE = re.compile(
     r"user[- ]?facing|customer[- ]?facing|end[- ]?user|front[- ]?end"
     r"|\bux\b|\bui\b",
@@ -360,3 +345,98 @@ def escalation_comment(d):
         concerns.append("themes: " + ", ".join(d["themes"]))
     focus = " Focus on: " + "; ".join(concerns) + "." if concerns else ""
     return ESCALATION_COMMENT + focus
+
+
+# The hidden marker comment: the sticky's own state.
+# It used to be a separate module; it is parsed and written
+# only alongside the sticky, so it lives here.
+
+
+MARKER_RE = re.compile(r"<!-- jev-tag:v1 (\{.*?\}) -->", re.DOTALL)
+
+
+def find_marker(comments, extra_authors=()):
+    """(comment, state dict) of the newest jev-tag marker comment.
+
+    Trusted authors: github-actions[bot] plus any `extra_authors`
+    (the JEV_MENTION_PAT owner's login, resolved from the token
+    itself; that human is the label-floor authority). Anyone else
+    could forge state to suppress the Codex trigger or veto."""
+    trusted = {"github-actions[bot]"} | set(extra_authors)
+    for c in reversed(comments):
+        if (c.get("user") or {}).get("login") not in trusted:
+            continue
+        m = MARKER_RE.search(c.get("body") or "")
+        if m:
+            try:
+                return c, json.loads(m.group(1))
+            except ValueError:
+                continue
+    return None, {
+        "pr_applied": [],
+        "issue_applied": [],
+        "issue_number": None,
+        "codex_posted": False,
+        "codex_standalone_posted": False,
+        "runs": 0,
+    }
+
+
+def codex_security_state(comments):
+    """Codex's own security_review status from its review-state
+    comment, when one is readable; None otherwise. Only the
+    Codex connector's own comments count: the state block is
+    plain comment text, so any other author could forge a
+    "completed" the sticky would then display as Codex's word.
+    Defensive: any shape surprise reads as unreadable, never
+    as a state."""
+    for c in reversed(comments or []):
+        if (c.get("user") or {}).get("login") != "chatgpt-codex-connector[bot]":
+            continue
+        body = c.get("body") or ""
+        if "codex-review-state" not in body:
+            continue
+        m = re.search(r"codex-review-state:v1\s*", body)
+        if not m:
+            continue
+        # Balanced-brace extraction: the state object nests
+        # ({"security_review": {"status": ...}}), so a
+        # non-greedy regex would truncate at the first brace.
+        start = body.find("{", m.end())
+        if start < 0:
+            continue
+        depth, end = 0, None
+        in_str, esc = False, False
+        for i in range(start, len(body)):
+            ch = body[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+        if end is None:
+            continue
+        try:
+            data = json.loads(body[start:end])
+        except ValueError:
+            continue
+        sr = data.get("security_review")
+        if isinstance(sr, dict):
+            val = sr.get("status") or sr.get("state")
+            if isinstance(val, str) and val:
+                return val
+        elif isinstance(sr, str) and sr:
+            return sr
+    return None

@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""The Jev Decisions API call.
+"""The two HTTP clients: Jev Decisions API and GitHub REST.
 
-Purpose: POST one job sheet to the Jev model (typesafe/jev via the
-OpenRouter Decisions API) and return the parsed probabilities.
-Inputs: a questions dict and a state dict built by jev_state.
-Outputs: the decoded response dict; raises JevError on failure.
-Pipeline: called by jev_tag after state assembly, once for the main
-sheet and once for the dedicated security sheet. Retries with
-backoff (v2.2.0); the caller abstains when every attempt fails.
+Thin urllib wrappers, JSON in and out. The Jev call retries
+with backoff and raises JevError; the caller abstains on
+failure. GitHub calls raise GhError.
 Python 3 standard library only."""
 
 import json
@@ -16,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-from jev_sheet import QUESTIONS
+from core.questions import QUESTIONS
 
 
 JEV_URL = "https://openrouter.ai/api/alpha/decisions"
@@ -89,3 +85,64 @@ def call_jev(
             if i + 1 < max(1, attempts):
                 sleep(JEV_BACKOFF * (2**i))
     raise last
+
+
+# GitHub REST client: the other half of this module.
+# Both clients are thin urllib wrappers with JSON in and
+# out, so they share one file.
+
+
+GH_API = "https://api.github.com"
+
+
+class GhError(Exception):
+    pass
+
+
+class Gh:
+    """Minimal GitHub REST client: get/post/patch with JSON."""
+
+    def __init__(self, token):
+        self.token = token
+
+    def call(self, method, path, body=None, ok_missing=False):
+        """One API call; returns decoded JSON (or raw text)."""
+        url = path if path.startswith("http") else GH_API + path
+        data = None
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "jev-tag/1.0",
+        }
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- req targets the hardcoded https GH_API constant; only the API path suffix varies
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                text = resp.read().decode("utf-8", "ignore")
+                return json.loads(text) if text else {}
+        except urllib.error.HTTPError as exc:
+            if ok_missing and exc.code == 404:
+                return None
+            raise GhError(f"{method} {path} -> HTTP {exc.code}")
+        except Exception as exc:  # network, timeout, JSON
+            raise GhError(f"{method} {path} -> {exc}")
+
+    def get_all(self, path, limit_pages=30):
+        """GET a list endpoint, following ?page= pagination. The cap
+        matches the GitHub API's own ceilings (e.g. 3,000 files per
+        PR); callers that care check for a full-cap result."""
+        out = []
+        sep = "&" if "?" in path else "?"
+        for page in range(1, limit_pages + 1):
+            chunk = self.call("GET", f"{path}{sep}per_page=100&page={page}")
+            if not isinstance(chunk, list):
+                break
+            out.extend(chunk)
+            if len(chunk) < 100:
+                break
+        return out
