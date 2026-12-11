@@ -1,7 +1,7 @@
 # Jev PR tagging
 
-The product brief, design, benchmarks, and file map live in the
-root [README.md](../README.md), the repo's single authored doc.
+Design, benchmarks, and the file map live in the root
+[README.md](../README.md).
 
 Operational notes that do not fit the brief:
 

@@ -4,9 +4,7 @@ Public home of the two composite actions the webuildstuffio
 fleet's Qodo review workflow loads with `uses:` at a pinned
 full SHA: `jev/` (the Jev PR tagging action, jev-tag v2.6.0,
 jev-action v1.5.0) and `qodo-config/` (delivery of the
-org-global pr-agent configuration, v2.0.0). This README is the
-product brief for the Jev deployment, and the only authored
-doc in the repo.
+org-global pr-agent configuration, v2.0.0).
 
 Why this repo is public: GitHub resolves a `uses:` reference
 before any step runs, and a public consumer repo can never
@@ -15,8 +13,6 @@ tuning and no secrets. The tuned Qodo configuration stays in
 webuildstuffio/pr-agent-settings and ships as a private
 package; this repo is the canonical Jev source, and the fleet
 pins its merge SHAs.
-
-Prepared for our call with the Jev team, 2026-12-11.
 
 ## The problem
 
@@ -172,17 +168,17 @@ What the trend says:
   judgment, Codex has no trigger discipline, Kody has no
   probability distribution to threshold.
 
-## What is next, and our asks for the call
+## What is next
 
 - Recheck v8 will score the owner (0.90) and perf (0.70) bars
   for the first time, using the probabilities v2.4.1 started
-  persisting. We expect a refit conversation after that data.
+  persisting. The bars get refit or confirmed on that data.
 - Effort abstention: fit a distribution-shape policy on the
   persisted winner probability and margin, instead of a single
-  cut. Input on the right shape would help.
+  cut.
 - Wave dedupe keys on normalized title plus identical file
   paths. It works and it is crude; a model-side wave signal
-  would be a better input if one existed.
+  would be a better input.
 
 ## Appendix: the code, file by file
 
