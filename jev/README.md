@@ -1,5 +1,10 @@
 # Jev PR tagging
 
+Adopting Jev on a repo, or maintaining it? Start with
+[ONBOARDING.md](ONBOARDING.md). This file is the deep
+reference: what Jev asks, what it decides, and what the
+measurements say.
+
 ## The problem
 
 We run 44 repos with a small team and a lot of automation. Every
@@ -281,6 +286,8 @@ Tracked at every recheck, reported, not headline.
 | Coverage | Eligible PRs Jev actually judged / all eligible PRs. Adoption context, not success | 93.9% (v7); 96.1% in the Dec 10 week excluding docs-only and dependabot |
 | General-review invocation precision | Invoked general reviews that found something real / all general invocations | Not yet measured: general reviews were never judged while auto-review ran them. Baseline set by the Dec 15 shadow recheck and recheck v8 |
 | Reviewer noise | Qodo and Codex comments on PRs that merged unchanged: attention spent on reviews that changed nothing | Not yet measured: the v2.7.0 shadow routing records are what make it countable. Baseline from the first shadow cycle |
+| Review value on the skip class | Catches (findings that changed the PR) made by any reviewer on PRs in the trivial class / all reviews on those PRs | Backtest evidence, not a standing metric yet (1000 PRs, Dec 11): on the 10 skip candidates, historical review produced zero catches. Kody reported no issues on all 10, and the only 2 substantive reviewer comments in the set were false positives the owner rebutted in writing. Detail in Routing calibration below |
+| Workflow share of the deep route | MORE-class PRs touching only `.github/workflows/` files / all MORE-class PRs. A routing cost: deep attention spent on CI file touches | 51.3% (361/704, 1000-PR backtest); 247 of the 361 are at most 10 lines. Tracked for the Dec 15 call, stated as a known cost of the deep route, not a defect: today deep is a recorded decision in most repos, and CI files are the supply chain |
 
 ### Routing calibration (v2.7.0)
 
@@ -296,6 +303,78 @@ the Dec 15 shadow recheck and recheck v8.
 | Trivial class (Codex none, Qodo would-skip, checks floor-only, scan would-skip) | The full conjunction in the routing table above | 597 judged, subset the corpora can express | At most 4.7%: 28/597 pass even the expressible subset (breakage 0, no behavior change, low band, P(security) at most 0.10), and the full conjunction (size, effort, worth, low-risk, no Layer 1 hit) is narrower | 0 judged-bad outcomes in the 28 (no should-escalate, no warranted stamp, every label set judged correct). Five of the 28 carried a hard test-gap flag Jev itself raised and judges scored wrong; that is Jev's own flag erring, not a reviewer catching something, and the size conditions are what stand between those PRs and the real skip class | Calibrated as an upper bound; the size, effort, worth, and low-risk conditions are starting values the Dec 15 recheck re-judges on real would-skips |
 | Codex general invocation | Default for every non-trivial, non-security, non-gated PR | No judged history: general reviews ran as Codex auto-review and were never scored | The remainder after security and trivial | Precision not measurable on history | Starting band |
 | Check depth adds | Perf flag; breakage 3+ or blast 4+ | 597 judged | Extended set 21.3% (127/597) | Proxy only: of the 25 test-gap firings inside the set, 16 were judged correct | Starting band |
+
+#### The 1000-PR backtest (Dec 11, after v2.7.0 shipped)
+
+The routing table was replayed over 1000 PRs the night
+v2.7.0 shipped: the 597 judged PRs above plus the 403 most
+recent fleet PRs carrying a v2.4.1+ Jev marker. Only the 55
+v2.7.0 PRs in that set carry the full signal values; the
+other 945 are partial, so every skip figure from the
+backtest is an upper bound. The real conjunction can only
+remove candidates, never add them.
+
+What it confirmed, and what it tightened:
+
+- The judged-corpus calibration reproduces exactly. The
+  replay's deep share over the same 597 is 310/597 (51.9%),
+  and the expressible subset is the same 28 PRs, carrying
+  exactly the same 5 test-gap flags. All 39 judged
+  security-relevant PRs route MORE; zero sit in the
+  standard class or the skip candidates.
+- The skip bound tightened from 4.7% to 1.0%. The full
+  conjunction over the 1000 leaves 10 candidates (1.0%),
+  against the 4.7% the expressible subset of 597 allowed.
+  The 1.0% figure is now the operative bound; the 4.7%
+  stays in the table above as the record of what the
+  subset could express. Class split over the 1000: skip
+  at most 10 (1.0%), standard 286 (28.6%), MORE 704
+  (70.4%). The recent stratum is MORE-heavy because the
+  window was rollout and template-wave traffic.
+- All 10 candidates were read one by one, diff plus
+  historical review comments: 10 justified, 0 borderline,
+  0 unjustified. Kody found nothing on any of the 10, and
+  the only 2 substantive historical reviewer comments in
+  the set were false positives the owner rebutted in
+  writing. On this class, review produced noise, not
+  catches.
+- The five named nearest misses would not actually skip.
+  folio-app #3395 fails the size condition alone (12 lines
+  against the 10-line cap) and wrist.gallery #171 fails it
+  at 13 lines; the three megamem PRs fail size and effort.
+  The calibration's hardest cases are excluded by
+  conditions the calibration itself could not express.
+- On the 55 live v2.7.0 records, zero PRs reach
+  P(low_risk) at or above 0.90 and zero have
+  P(changes_behavior) below 0.10. The model essentially
+  never certifies a PR that strongly on either axis, so
+  the true skip rate is likely well under the 1.0% bound.
+  The Dec 15 shadow recheck, running on v2.7.0 records
+  only, is the first measurement that can state it.
+- Docs-only PRs can never reach the skip band, by
+  construction: docs-only is a gated class, and the
+  trivial conjunction requires the gated value to be
+  empty, so a docs PR is excluded before any score is
+  consulted. A secret hunt over all 23 skip-class and
+  docs diffs in the corpus found zero real credentials;
+  the only credential-shaped strings were 9 IndexNow
+  site-verification keys, which are public by design. The
+  mixed case holds too: folio-app #3682 is 87.5% docs,
+  but its SQL migration keeps it ungated and routes it
+  MORE. No docs never-skip rule is needed.
+- The deep route's known cost: 361 of the 704 MORE PRs
+  (51.3%) touch only `.github/workflows/` files, and 247
+  of those are at most 10 lines; the extreme case is
+  emf.exposed #394, a trailing-blank-line deletion routed
+  deep on path alone. This is a price tag for the Dec 15
+  discussion, not a defect found: today the deep route is
+  a recorded decision in most repos rather than an
+  executed expensive scan, and CI files are the supply
+  chain.
+- Verdict on enforcement: the backtest found zero
+  must-fix items. Nothing in it blocks graduating the
+  shadow outputs on safety grounds; the Dec 15 recheck
+  still owns that call.
 
 ### Definitions
 
@@ -321,7 +400,10 @@ the Dec 15 shadow recheck and recheck v8.
   failure and is plumbing now, not a headline.
 
 Sources: the recheck v3 to v7 REPORT.md files and the Dec 10
-weekly review-stack audit, in the fleet's recheck archive.
+weekly review-stack audit, in the fleet's recheck archive,
+and the 1000-PR routing backtest of Dec 11
+(`~/workspace/jev-backtest-1000-2026-12-11/REPORT.md` in the
+fleet workspace, replay data in its `data/` folder).
 
 ## How it helps
 
@@ -361,6 +443,26 @@ weekly review-stack audit, in the fleet's recheck archive.
   flips Codex auto-review off per repo once its v2.7.0 pin
   is live (issue 36): flipping earlier leaves a gap where
   neither auto-review nor Jev invokes Codex.
+- The Dec 11 1000-PR backtest (Routing calibration, above)
+  found zero must-fix items before enforcement, and left
+  three tuning candidates for the Dec 15 recheck to decide
+  on live records. T1: keep the size cap as shipped;
+  relaxing it to 20 lines in 3 files only moves the skip
+  candidates from 10 to 17 per 1000, all clean shapes, so
+  there is no pressure to move early. T2: consider adding
+  P(security) at most 0.10 to the trivial conjunction; it
+  removes exactly one candidate per 1000
+  (gh-actions-and-skills #221, a jscpd pin bump at
+  P(security) 0.14, itself read and judged justified), and
+  makes the band's story cleaner: skip only when the
+  security probability is negligible, not merely below the
+  mid band. T3, a design constraint for the Qodo
+  enforcement work (issue 37): enforcement scopes to the
+  trivial class only, never the gated class, so docs-only
+  PRs keep Qodo review. The backtest also priced the deep
+  route's workflow share (51.3% of MORE) for the same
+  Dec 15 discussion; narrowing it is an option there, not
+  a proposal from the backtest.
 - From the parallel review of this codebase: transport
   validation (issue 13) and parser fuzzing (issue 15) shipped
   inside v2.7.0, because the router acts on those scores and
