@@ -40,3 +40,6 @@ The full-SHA pin is the integrity mechanism. A new Jev release
 is a merge commit in this repo; adopters move by bumping the
 pin, canary first, then fleet-wide. The canonical wiring lives
 in webuildstuffio/gh-actions-and-skills.
+
+Adopting Jev on a repo, or maintaining it? Start with
+[jev/ONBOARDING.md](jev/ONBOARDING.md).
