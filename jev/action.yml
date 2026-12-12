@@ -1,25 +1,25 @@
-# jev-action v1.5.1 (2026-12-11)
+# jev-action v1.6.0 (2026-12-11)
 #
 # Composite-action packaging of the Jev PR tagging step (jev-tag
-# v2.6.1 logic). Wired repos load this action with `uses:` at a
+# v2.7.0 logic). Wired repos load this action with `uses:` at a
 # full 40-char commit SHA, served to the job's own GITHUB_TOKEN
 # under this repo's organization Actions access level; the
 # full-SHA pin is the integrity mechanism.
 #
-# v1.5.1 carries jev-tag v2.6.1: a followability pass on top of
-# the v2.6.0 reorganization (run.py split into fetch and apply
-# stages, escalations renamed apart, dead code removed). It also
-# consolidation only (modules grouped into core/, transport/
-# and output/ with job-clear names, thin modules merged, the
-# version-named test suites merged into two behaviour suites).
-# No behaviour change. Packaging is unchanged from v1.0.0.
+# v1.6.0 carries jev-tag v2.7.0: the routing release. Jev's
+# scores now route each PR (Codex general invocation live,
+# security scan deep route live, Qodo and check-depth routing
+# in shadow), and Decisions answers are validated at the
+# transport boundary. Packaging is unchanged from v1.0.0.
 # History: jev/README.md (Version history).
 name: Jev PR tagging
 description: >-
   Layer 1 path rules plus two Jev Decisions API calls label the
-  PR and its linked issue, maintain a verdict sticky comment, and
+  PR and its linked issue, maintain a verdict sticky comment,
   post a standalone Codex security review trigger when the post
-  rule fires.
+  rule fires, post a standalone Codex general review trigger
+  when the routing table selects the general tier, and record
+  the Qodo and check-depth routing decisions in shadow.
 inputs:
   pr-number:
     description: >-

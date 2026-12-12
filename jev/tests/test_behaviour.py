@@ -1393,7 +1393,7 @@ def v21_tests():
         print(("PASS " if cond else "FAIL ") + name)
         ok = ok and bool(cond)
 
-    check("version is 2.6.1", VERSION == "2.6.1")
+    check("version is 2.7.0", VERSION == "2.7.0")
     auth_hit = {
         "kind": "path",
         "match": "src/auth/login.ts",
@@ -2191,9 +2191,530 @@ def v22_tests():
     return 0 if ok else 1
 
 
+def v27_tests():
+    """Review routing (v2.7.0): the routing table for all four
+    outputs (Codex tier live, security scan, Qodo shadow, check
+    depth shadow), the trivial-class boundaries, missing-signal
+    fail-toward-run, scan never-skip exclusions, security
+    precedence, general-invocation dedupe, and the sticky line."""
+    ok = True
+
+    def check(name, cond):
+        nonlocal ok
+        print(("PASS " if cond else "FAIL ") + name)
+        ok = ok and bool(cond)
+
+    plain = {
+        "hits": [],
+        "any": False,
+        "critical": False,
+        "categories": [],
+        "hard": False,
+        "security_hard": False,
+    }
+
+    def mk_bundle(**over):
+        b = {
+            "repo": "webuildstuffio/x",
+            "pr_number": 3,
+            "pr_title": "t",
+            "pr_body": "",
+            "pr_author": "nichm",
+            "pr_labels": [],
+            "files": [
+                {"path": "src/app.ts", "additions": 30, "deletions": 5},
+                {"path": "src/util.ts", "additions": 10, "deletions": 2},
+                {"path": "src/page.ts", "additions": 8, "deletions": 1},
+            ],
+            "issue": None,
+            "tier": "flagship",
+            "readme": "",
+            "agents": "",
+            "repo_labels": None,
+        }
+        b.update(over)
+        return b
+
+    def mk_answers(**over):
+        a = {
+            "security_related": {"type": "noul", "noul": 0.1},
+            "blast_radius": {"type": "score", "score": 1.0},
+            "change_type": {
+                "type": "choice",
+                "choice": "feature",
+                "probabilities": {"feature": 0.9},
+            },
+            "priority": {
+                "type": "choice",
+                "choice": "P2",
+                "probabilities": {"P2": 0.8},
+            },
+            "effort": {
+                "type": "choice",
+                "choice": "effort:m",
+                "probabilities": {"effort:m": 0.8},
+            },
+            "codex_worth": {"type": "score", "score": 2.0},
+            "breakage_risk": {"type": "score", "score": 2.0},
+            "changes_behavior": {"type": "noul", "noul": 0.9},
+            "low_risk": {"type": "noul", "noul": 0.2},
+            "perf_risk": {"type": "noul", "noul": 0.1},
+        }
+        a.update(over)
+        return {"answers": a}
+
+    def trivial_answers(**over):
+        a = {
+            "security_related": {"type": "noul", "noul": 0.05},
+            "blast_radius": {"type": "score", "score": 0.0},
+            "change_type": {
+                "type": "choice",
+                "choice": "refactor",
+                "probabilities": {"refactor": 0.9},
+            },
+            "priority": {
+                "type": "choice",
+                "choice": "P3",
+                "probabilities": {"P3": 0.8},
+            },
+            "effort": {
+                "type": "choice",
+                "choice": "effort:xs",
+                "probabilities": {"effort:xs": 0.9},
+            },
+            "codex_worth": {"type": "score", "score": 0.0},
+            "breakage_risk": {"type": "score", "score": 0.0},
+            "changes_behavior": {"type": "noul", "noul": 0.02},
+            "low_risk": {"type": "noul", "noul": 0.97},
+            "perf_risk": {"type": "noul", "noul": 0.0},
+        }
+        a.update(over)
+        return {"answers": a}
+
+    tiny = [{"path": "src/label.ts", "additions": 1, "deletions": 0}]
+
+    # --- default posture: full stack on a normal PR
+    d = decide(mk_bundle(), plain, mk_answers())
+    r = d["routing"]
+    check(
+        "routing default is general + run + standard",
+        r["codex"] == "general"
+        and r["qodo"] == "run"
+        and r["checks"] == "standard"
+        and r["security_scan"] == "standard"
+        and r["trivial"] is False,
+    )
+    check(
+        "routing record carries the signals",
+        r["signals"]["diff_lines"] == 56
+        and r["signals"]["files_changed"] == 3
+        and r["signals"]["p_changes_behavior"] == 0.9
+        and r["signals"]["breakage_risk"] == 2,
+    )
+
+    # --- the trivial class: the only skip band, all four outputs
+    d = decide(mk_bundle(files=tiny), plain, trivial_answers())
+    r = d["routing"]
+    check(
+        "trivial class skips codex, qodo (shadow), checks, scan",
+        r["trivial"] is True
+        and r["codex"] == "none"
+        and r["qodo"] == "would-skip"
+        and r["checks"] == "floor-only"
+        and r["security_scan"] == "would-skip-standard"
+        and r["scan_skip_excluded"] is False,
+    )
+    # Boundary: 11 diff lines is not trivial (cap is 10).
+    d = decide(
+        mk_bundle(files=[{"path": "src/label.ts", "additions": 11, "deletions": 0}]),
+        plain,
+        trivial_answers(),
+    )
+    check(
+        "trivial boundary: 11 lines routes to run",
+        d["routing"]["trivial"] is False and d["routing"]["codex"] == "general",
+    )
+    # Boundary: P(changes_behavior) at 0.10 is not below the bar.
+    d = decide(
+        mk_bundle(files=tiny),
+        plain,
+        trivial_answers(changes_behavior={"type": "noul", "noul": 0.10}),
+    )
+    check(
+        "trivial boundary: behavior P at 0.10 routes to run",
+        d["routing"]["trivial"] is False and d["routing"]["qodo"] == "run",
+    )
+    # Any single upward signal breaks the class: a perf flag.
+    d = decide(
+        mk_bundle(files=tiny),
+        plain,
+        trivial_answers(perf_risk={"type": "noul", "noul": 0.85}),
+    )
+    check(
+        "trivial broken by one upward signal (perf)",
+        d["routing"]["trivial"] is False
+        and d["routing"]["checks"] == "extended"
+        and d["routing"]["checks_adds"] == ["perf-checks"],
+    )
+    # A Layer 1 hit of any kind breaks the class.
+    l1_hit = dict(plain, any=True, hits=[{"kind": "path", "match": "src/auth/x.ts"}])
+    d = decide(mk_bundle(files=tiny), l1_hit, trivial_answers())
+    check(
+        "trivial broken by a layer1 hit",
+        d["routing"]["trivial"] is False and d["routing"]["qodo"] == "run",
+    )
+
+    # --- missing signals fail toward RUN, never toward skip
+    a = trivial_answers()
+    del a["answers"]["changes_behavior"]
+    d = decide(mk_bundle(files=tiny), plain, a)
+    check(
+        "missing behavior probability routes to run",
+        d["routing"]["trivial"] is False
+        and d["routing"]["qodo"] == "run"
+        and d["routing"]["codex"] == "general",
+    )
+    a = trivial_answers()
+    del a["answers"]["breakage_risk"]
+    d = decide(mk_bundle(files=tiny), plain, a)
+    check(
+        "missing breakage score routes to run",
+        d["routing"]["trivial"] is False and d["routing"]["qodo"] == "run",
+    )
+    a = trivial_answers()
+    del a["answers"]["codex_worth"]
+    d = decide(mk_bundle(files=tiny), plain, a)
+    check(
+        "missing codex_worth routes to run",
+        d["routing"]["trivial"] is False and d["routing"]["codex"] == "general",
+    )
+    # Unknown file class plus a missing score: still run.
+    weird = [{"path": "data/blob.weirdext", "additions": 1, "deletions": 0}]
+    a = trivial_answers()
+    del a["answers"]["breakage_risk"]
+    d = decide(mk_bundle(files=weird), plain, a)
+    check(
+        "unknown file class with missing score routes to run",
+        d["routing"]["qodo"] == "run" and d["routing"]["checks"] == "standard",
+    )
+    # No files at all: the diff stat never loaded, never trivial.
+    d = decide(mk_bundle(files=[]), plain, trivial_answers())
+    check(
+        "empty diff routes to run",
+        d["routing"]["trivial"] is False and d["routing"]["qodo"] == "run",
+    )
+    # Model unavailable: routing still records, reviewers run.
+    d = decide(mk_bundle(), plain, None)
+    check(
+        "abstained run records routing, qodo run",
+        d["routing"]["codex"] == "none"
+        and d["routing"]["qodo"] == "run"
+        and d["routing"]["security_scan"] == "standard",
+    )
+
+    # --- gated classes never invoke general Codex
+    d = decide(
+        mk_bundle(files=[{"path": "docs/x.md", "additions": 40, "deletions": 5}]),
+        plain,
+        mk_answers(),
+    )
+    check(
+        "docs-only never routes to general",
+        d["routing"]["codex"] == "none" and d["routing"]["qodo"] == "would-skip",
+    )
+    d = decide(
+        mk_bundle(
+            pr_author="dependabot[bot]",
+            files=[{"path": "package.json", "additions": 2, "deletions": 2}],
+        ),
+        plain,
+        trivial_answers(),
+    )
+    check(
+        "dependabot never routes to general, scan not skipped",
+        d["routing"]["codex"] == "none"
+        and d["routing"]["security_scan"] == "standard"
+        and d["routing"]["scan_skip_excluded"] is True,
+    )
+
+    # --- security precedence + deep scan
+    sec = mk_answers(
+        security_related={"type": "noul", "noul": 0.9},
+        security_category={
+            "type": "choice",
+            "choice": "auth",
+            "probabilities": {"auth": 0.9},
+        },
+        blast_radius={"type": "score", "score": 3.4},
+    )
+    d = decide(mk_bundle(), plain, sec)
+    check(
+        "security precedence: codex security, scan deep",
+        d["codex_post"] is True
+        and d["routing"]["codex"] == "security"
+        and d["routing"]["security_scan"] == "deep",
+    )
+    mid = mk_answers(security_related={"type": "noul", "noul": 0.5})
+    d = decide(mk_bundle(), plain, mid)
+    check(
+        "mid band routes scan deep without a security post",
+        d["codex_post"] is False
+        and d["routing"]["codex"] == "general"
+        and d["routing"]["security_scan"] == "deep",
+    )
+    # Check-depth adds from existing signals.
+    d = decide(
+        mk_bundle(), plain, mk_answers(breakage_risk={"type": "score", "score": 3.0})
+    )
+    check(
+        "breakage 3 adds the full test suite (shadow)",
+        d["routing"]["checks"] == "extended"
+        and "full-test-suite" in d["routing"]["checks_adds"],
+    )
+
+    # --- scan never-skip exclusions beat the trivial class
+    for path, label in [
+        ("package.json", "manifest"),
+        ("bun.lock", "lockfile"),
+        (".github/workflows/ci.yml", "workflow"),
+        ("web/action.yml", "action definition"),
+        (".env.example", "env-adjacent"),
+        ("scripts/install.sh", "install script"),
+    ]:
+        d = decide(
+            mk_bundle(files=[{"path": path, "additions": 1, "deletions": 0}]),
+            plain,
+            trivial_answers(),
+        )
+        check(
+            f"scan never-skip: {label}",
+            d["routing"]["scan_skip_excluded"] is True
+            and d["routing"]["security_scan"] == "standard",
+        )
+
+    # --- sticky: routing line present only with a routing record
+    state0 = {
+        "pr_applied": [],
+        "issue_applied": [],
+        "issue_number": None,
+        "codex_posted": False,
+        "codex_standalone_posted": False,
+        "codex_general_posted": False,
+        "runs": 0,
+    }
+    body = marker_body(state0, d, [], [], False)
+    check(
+        "sticky shows the routing line",
+        "🧭 Routing:" in body and "security scan" in body,
+    )
+    legacy_d = {k: v for k, v in d.items() if k != "routing"}
+    body = marker_body(state0, legacy_d, [], [], False)
+    check(
+        "sticky without routing record has no routing line", "🧭 Routing:" not in body
+    )
+
+    # --- apply: the general invocation, dedupe, precedence
+    abundle = {"repo": "o/r", "pr_number": 7, "pr_labels": [], "issue": None}
+    d_gen = decide(mk_bundle(), plain, mk_answers())
+    gh = FakeGh2(comments=[])
+    out = apply_decision(gh, abundle, dict(d_gen))
+    bodies = [(p.get("body") or "") for p in gh.comment_posts]
+    check(
+        "general invocation posts @codex review once",
+        out["codex_general_posted_now"] is True
+        and bodies.count("@codex review") == 1
+        and '"codex_general_posted":true' in bodies[-1]
+        and '"routing"' in bodies[-1]
+        and "💬 Codex general review" in bodies[-1],
+    )
+    # Second run: the persisted flag dedupes, no repost.
+    state_done = {
+        "pr_applied": [],
+        "issue_applied": [],
+        "issue_number": None,
+        "codex_posted": False,
+        "codex_standalone_posted": False,
+        "codex_general_posted": True,
+        "runs": 1,
+    }
+    gh = FakeGh2(comments=[marker_comment(state_done)])
+    out = apply_decision(gh, abundle, dict(d_gen))
+    bodies = [(p.get("body") or "") for p in gh.comment_posts]
+    check(
+        "general dedupe: second run does not repost",
+        out["codex_general_posted_now"] is False and "@codex review" not in bodies,
+    )
+    # A human @codex review mention dedupes too.
+    gh = FakeGh2(comments=[{"user": {"login": "nichm"}, "body": "@codex review"}])
+    out = apply_decision(gh, abundle, dict(d_gen))
+    check(
+        "human @codex review mention dedupes",
+        out["codex_general_posted_now"] is False,
+    )
+    # An existing Codex review (auto-review still on) is not doubled.
+    codex_summary = [
+        {
+            "user": {"login": "chatgpt-codex-connector[bot]"},
+            "body": (
+                "<!-- codex-pull-request-review-summary -->\n"
+                "<!-- codex-review-state:v1 {} -->\n"
+                'Comment "@codex review" or "@codex security review".'
+            ),
+        }
+    ]
+    d_gen2 = decide(mk_bundle(), plain, mk_answers())
+    gh = FakeGh2(comments=codex_summary)
+    out = apply_decision(gh, abundle, d_gen2)
+    check(
+        "existing codex review is not doubled",
+        out["codex_general_posted_now"] is False
+        and d_gen2["codex_general_existing_review"] is True,
+    )
+    # Security precedence at apply: only the security standalone.
+    d_sec = decide(mk_bundle(), plain, sec)
+    gh = FakeGh2(comments=[])
+    out = apply_decision(gh, abundle, dict(d_sec))
+    bodies = [(p.get("body") or "") for p in gh.comment_posts]
+    check(
+        "security precedence at apply: no general post",
+        out["codex_posted_now"] is True
+        and out["codex_general_posted_now"] is False
+        and bodies[0] == "@codex security review"
+        and "@codex review" not in bodies,
+    )
+    # Malformed marker: no crash, routing still recorded, and an
+    # existing human mention still dedupes the general post.
+    bad = [
+        {"user": {"login": "github-actions[bot]"}, "body": "<!-- jev-tag:v1 {no} -->"}
+    ]
+    gh = FakeGh2(comments=bad)
+    out = apply_decision(gh, abundle, dict(d_gen))
+    check(
+        "malformed marker: apply proceeds, general posts",
+        out["codex_general_posted_now"] is True and out["errors"] == [],
+    )
+    gh = FakeGh2(comments=bad + [{"user": {"login": "nichm"}, "body": "@codex review"}])
+    out = apply_decision(gh, abundle, dict(d_gen))
+    check(
+        "malformed marker plus human mention: no double post",
+        out["codex_general_posted_now"] is False,
+    )
+
+    # --- bare GitHub defaults are not specialties
+    # (pr-agent-settings 38, fixed in this release).
+    defaults = [
+        {"name": n, "description": ""}
+        for n in ("bug", "documentation", "duplicate", "enhancement", "question")
+    ] + [{"name": "area:dashboard", "description": "Dashboard UI"}]
+    check(
+        "bare github defaults excluded from specialties",
+        set(repo_specialties(defaults)) == {"area:dashboard"},
+    )
+
+    # --- transport validation (issue 13): malformed Decisions
+    # answers raise JevError at the boundary, so the run abstains
+    # instead of deciding on corrupt scores.
+    import urllib.request
+
+    from core.questions import QUESTIONS
+    from transport.api import _call_jev_once
+
+    class FakeResp:
+        def __init__(self, text):
+            self.text = text
+
+        def read(self):
+            return self.text.encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    real_urlopen = urllib.request.urlopen
+
+    def call_with(text):
+        urllib.request.urlopen = lambda req, timeout=0: FakeResp(text)
+        try:
+            return _call_jev_once("state", "key", QUESTIONS, 1)
+        finally:
+            urllib.request.urlopen = real_urlopen
+
+    def raises_jev(text):
+        try:
+            call_with(text)
+            return False
+        except JevError:
+            return True
+
+    good = json.dumps(
+        {
+            "answers": {
+                "security_related": {"type": "noul", "noul": 0.1},
+                "blast_radius": {"type": "score", "score": 2.0},
+                "change_type": {
+                    "type": "choice",
+                    "choice": "bug",
+                    "probabilities": {"bug": 0.9},
+                },
+            }
+        }
+    )
+    check("validation accepts a well-formed response", bool(call_with(good)["answers"]))
+    check(
+        "validation rejects a string probability",
+        raises_jev(
+            '{"answers": {"security_related": {"type": "noul", "noul": "0.9"}}}'
+        ),
+    )
+    check(
+        "validation rejects an out-of-range probability",
+        raises_jev('{"answers": {"security_related": {"type": "noul", "noul": 1.5}}}'),
+    )
+    check(
+        "validation rejects a missing value key",
+        raises_jev('{"answers": {"security_related": {"type": "noul"}}}'),
+    )
+    check(
+        "validation rejects NaN",
+        raises_jev('{"answers": {"security_related": {"type": "noul", "noul": NaN}}}'),
+    )
+    check(
+        "validation rejects Infinity",
+        raises_jev(
+            '{"answers": {"security_related": {"type": "noul", "noul": Infinity}}}'
+        ),
+    )
+    check(
+        "validation rejects answers as a list",
+        raises_jev('{"answers": [1, 2]}'),
+    )
+    check(
+        "validation rejects an out-of-range score",
+        raises_jev('{"answers": {"blast_radius": {"type": "score", "score": 99}}}'),
+    )
+    check(
+        "validation rejects an out-of-range choice probability",
+        raises_jev(
+            '{"answers": {"change_type": {"type": "choice", "choice": "bug",'
+            ' "probabilities": {"bug": 2.0}}}}'
+        ),
+    )
+    print("V27-TEST " + ("OK" if ok else "FAILED"))
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
     # Run EVERY suite and aggregate: the old `or` chain silently
     # skipped later suites whenever an early one failed (plan
     # finding, fixed in v2.2.0).
-    results = [self_test(), apply_tests(), v2_tests(), v21_tests(), v22_tests()]
+    results = [
+        self_test(),
+        apply_tests(),
+        v2_tests(),
+        v21_tests(),
+        v22_tests(),
+        v27_tests(),
+    ]
     sys.exit(1 if any(results) else 0)

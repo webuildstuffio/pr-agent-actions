@@ -3,7 +3,10 @@
 
 For one PR: gather state, run Layer 1 rules, ask Jev the label
 sheet plus a dedicated security sheet, apply labels, maintain
-the sticky, post at most one standalone Codex trigger.
+the sticky, post at most one standalone Codex trigger (the
+security review or the general review, never both), and record
+the routing decisions (Codex tier live, Qodo and check depth
+as shadow records).
 Guardrails and env are documented in jev/README.md.
 Python 3 standard library only."""
 

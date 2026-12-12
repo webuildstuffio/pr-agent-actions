@@ -9,10 +9,13 @@ contains tuning or secrets.
 
 ## The two actions
 
-- `jev/` is the Jev PR tagging action (jev-tag v2.6.1,
-  jev-action v1.5.1). It labels every fleet PR and its linked
-  issue, prints a verdict sticky, and decides which PRs earn a
-  standalone Codex security review. Everything about Jev (what
+- `jev/` is the Jev PR tagging action (jev-tag v2.7.0,
+  jev-action v1.6.0). It labels every fleet PR and its linked
+  issue, prints a verdict sticky, and routes each PR: it
+  decides which PRs earn a standalone Codex security review,
+  invokes the general Codex review for the rest that earn
+  one, routes the security scan depth, and records Qodo and
+  check-depth routing in shadow. Everything about Jev (what
   it asks, what it scores, its measured results, its history)
   lives in [jev/README.md](jev/README.md).
 - `qodo-config/` (v2.0.0) delivers the org-global pr-agent
