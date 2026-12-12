@@ -7,6 +7,7 @@ failure. GitHub calls raise GhError.
 Python 3 standard library only."""
 
 import json
+import math
 import os
 import time
 import urllib.error
@@ -51,7 +52,62 @@ def _call_jev_once(state, api_key, questions, timeout):
         raise JevError(f"Jev call failed: {exc}")
     if not isinstance(data.get("answers"), dict):
         raise JevError("Jev response has no answers object")
+    validate_answers(data["answers"], questions or QUESTIONS)
     return data
+
+
+def _finite_number(value):
+    """A real JSON number: not a bool, not NaN, not Infinity
+    (Python's json parser accepts both by default)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def validate_answers(answers, questions):
+    """Fail closed on a malformed Decisions answer (issue 13).
+
+    Every answer present is checked against its question's
+    shape: a noul carries a finite probability in [0, 1], a
+    score a finite number in [0, 5] (every sheet's criteria top
+    out at 5), a choice a string plus, when present, a
+    probabilities object whose values are finite and in
+    [0, 1]. Any violation raises JevError, so the run follows
+    the abstain path instead of deciding on corrupt scores:
+    the router now acts on these numbers with more authority.
+    An answer absent for an asked question stays the graceful
+    path it has always been (decide() records it unanswered);
+    an answer present but missing its value key is malformed."""
+    for key, answer in answers.items():
+        spec = (questions or {}).get(key)
+        if spec is None:
+            continue  # not a question we asked; decide() ignores it
+        if not isinstance(answer, dict):
+            raise JevError(f"Jev answer {key}: not an object")
+        kind = spec.get("type")
+        if kind == "noul":
+            value = answer.get("noul")
+            if not _finite_number(value) or not 0.0 <= float(value) <= 1.0:
+                raise JevError(f"Jev answer {key}: noul missing or out of range")
+        elif kind == "score":
+            value = answer.get("score")
+            if not _finite_number(value) or not 0.0 <= float(value) <= 5.0:
+                raise JevError(f"Jev answer {key}: score missing or out of range")
+        elif kind == "choice":
+            choice = answer.get("choice")
+            if choice is not None and not isinstance(choice, str):
+                raise JevError(f"Jev answer {key}: choice is not a string")
+            probs = answer.get("probabilities")
+            if probs is not None:
+                if not isinstance(probs, dict):
+                    raise JevError(f"Jev answer {key}: probabilities not an object")
+                for name, p in probs.items():
+                    if not _finite_number(p) or not 0.0 <= float(p) <= 1.0:
+                        raise JevError(
+                            f"Jev answer {key}: probability for {name} out of range"
+                        )
 
 
 def call_jev(

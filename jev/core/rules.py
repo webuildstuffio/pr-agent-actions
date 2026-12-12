@@ -54,6 +54,14 @@ GENERIC_LABELS = set(
     + SCHEMA_THEMES
     + SCHEMA_EFFORTS
     + [
+        # Bare GitHub default labels (pr-agent-settings 38):
+        # without these, repo_specialties misclassifies them as
+        # repo specialties and they eat specialty cap slots.
+        "bug",
+        "documentation",
+        "duplicate",
+        "enhancement",
+        "question",
         "needs-triage",
         "claude-ready",
         "human-only",

@@ -3,7 +3,8 @@
 
 Label additions for the PR and its linked issue (human vetoes
 and the live-label guard first), the once-only standalone Codex
-trigger, the marker state mutation, and the sticky write.
+triggers (security or general, never both), the marker state
+mutation, and the sticky write.
 Python 3 standard library only."""
 
 from core.decide import (
@@ -40,6 +41,7 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
         "missing_issue": [],
         "labels_guard": "off",
         "codex_posted_now": False,
+        "codex_general_posted_now": False,
         "sticky_identity": "owner-pat" if mention_gh else "workflow-token",
         "errors": [],
     }
@@ -63,6 +65,7 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     state.setdefault("issue_number", None)
     state.setdefault("codex_posted", False)
     state.setdefault("codex_standalone_posted", False)
+    state.setdefault("codex_general_posted", False)
     state.setdefault("runs", 0)
 
     # Repo label guard: the repo's live label list (fetched once in
@@ -196,12 +199,65 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     out["codex_standalone_posted"] = bool(codex_now and standalone_ok)
     codex_claim = bool(codex_now and standalone_ok)
 
+    # Codex general review trigger (v2.7.0): the routing table's
+    # "general" tier, same standalone mechanism as security, its
+    # own dedupe state. Routing already gives security precedence,
+    # so the two never post on one run. Dedupe also counts an
+    # existing Codex review on the PR (the connector's summary
+    # comment): while Codex auto-review is still on in a repo,
+    # that review is the general review, and invoking again would
+    # double it. Once the owner turns auto-review off, no summary
+    # exists yet at Jev's pass and the invocation is the only one.
+    general_mentioned = any(
+        "@codex review" in (c.get("body") or "")
+        and "@codex security review" not in (c.get("body") or "")
+        and "jev-tag:v1" not in (c.get("body") or "")
+        and not is_codex_boilerplate(c)
+        for c in comments
+    )
+    codex_review_exists = any(is_codex_boilerplate(c) for c in comments)
+    d["codex_general_before"] = bool(
+        state["codex_general_posted"] or general_mentioned or codex_review_exists
+    )
+    d["codex_general_existing_review"] = bool(
+        codex_review_exists and not state["codex_general_posted"]
+    )
+    general_now = bool(
+        (d.get("routing") or {}).get("codex") == "general"
+        and not d["codex_general_before"]
+    )
+    general_ok = False
+    if general_now:
+        general_client = mention_gh if mention_gh is not None else gh
+        try:
+            general_client.call(
+                "POST",
+                f"/repos/{repo}/issues/{pr_no}/comments",
+                {"body": "@codex review"},
+            )
+            general_ok = True
+        except GhError as exc:
+            out["errors"].append(f"codex general comment: {exc}")
+    out["codex_general_standalone_posted"] = bool(general_now and general_ok)
+    general_claim = bool(general_now and general_ok)
+
     state["pr_applied"] = sorted(set(state["pr_applied"]) | set(applied_pr))
     state["issue_applied"] = sorted(set(state["issue_applied"]) | set(applied_issue))
     state["codex_posted"] = bool(state["codex_posted"] or codex_claim)
     state["codex_standalone_posted"] = bool(
         state["codex_standalone_posted"] or codex_claim
     )
+    state["codex_general_posted"] = bool(state["codex_general_posted"] or general_claim)
+    # v2.7.0 routing record: all three decisions plus the signal
+    # values behind them, set-or-clear like the probability
+    # fields below, so the shadow recheck can audit every PR
+    # from markers alone. A run with no routing (never produced
+    # by v2.7.0 decide()) clears the record rather than leaving
+    # a stale one.
+    if d.get("routing"):
+        state["routing"] = d["routing"]
+    else:
+        state.pop("routing", None)
     state.setdefault("escalation_noted", False)
     if (d.get("escalation") or {}).get("would_fire"):
         state["escalation_noted"] = True
@@ -257,12 +313,13 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
         applied_pr,
         applied_issue,
         codex_claim,
+        general_now=general_claim,
         issue_number=(issue or {}).get("number"),
         skipped=skipped,
         escalated=bool(state["codex_posted"]),
         codex_identity=(
             (mention_login if mention_gh is not None else "github-actions[bot]")
-            if codex_claim
+            if codex_claim or general_claim
             else (
                 trigger_author(comments)
                 or (mention_login if mention_gh is not None else "github-actions[bot]")
@@ -278,6 +335,7 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
         applied_pr
         or applied_issue
         or codex_now
+        or general_now
         or d.get("wave_sibling")
         or d.get("test_gap_flag")
         or d.get("abstained")
@@ -353,4 +411,5 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     # landed AND the sticky carrying the state actually landed; a
     # failed write persists no state.
     out["codex_posted_now"] = bool(codex_claim and write_ok)
+    out["codex_general_posted_now"] = bool(general_claim and write_ok)
     return out

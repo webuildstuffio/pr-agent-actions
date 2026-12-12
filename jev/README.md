@@ -57,6 +57,11 @@ repo instead of competing with them.
   bot authors).
 - Dec 11: v2.5.0 cleanup, then v2.6.0 consolidation (this
   brief). One canonical repo, 7 modules, 2 test suites.
+- Dec 11, later: v2.7.0. The scores Jev already produced
+  started deciding things: which Codex review a PR gets,
+  how deep its security scan goes, and, in shadow for now,
+  whether Qodo and the optional checks earn their attention
+  on it. The full story is in the version history.
 
 ## How it works
 
@@ -81,6 +86,9 @@ flowchart LR
     J[(Jev Decisions API<br/>typesafe/jev via OpenRouter)]
     G[(GitHub API)]
     C[Codex security review]
+    CG[Codex general review]
+    SC[Security scan<br/>deep or standard]
+    SQ[Qodo + optional checks<br/>shadow routing record]
     W -->|uses: full-SHA pin| Q
     R -->|evidence as facts| Q
     Q -->|main sheet + state| J
@@ -90,6 +98,9 @@ flowchart LR
     D -->|sticky create or update| S
     D -->|post rule fires, once only| C
     D -.->|wave already posted: suppress| C
+    D -->|general tier, once only| CG
+    D -->|deep route, live decision| SC
+    D -.->|would-skip + depth, shadow only| SQ
     S --> G
 ```
 
@@ -103,13 +114,16 @@ flowchart TD
     D -->|yes| E[Abstain: Layer 1 stamp only]
     D -->|no| G[Dedicated security call<br/>with patch snippets, answers<br/>overwrite the main sheet's]
     G --> F[decide: thresholds over<br/>the full distribution]
-    F --> H{Post rule fires?}
-    H -->|no| I[Labels + sticky]
+    F --> H{Security post rule fires?}
     H -->|yes| J{Same-wave PR already posted?}
     J -->|yes| K[Suppress: wave sibling]
-    J -->|no| L[Standalone Codex trigger]
-    K --> I
+    J -->|no| L[Standalone Codex<br/>security trigger]
+    H -->|no| N{General tier?<br/>default, unless trivial<br/>or a gated class}
+    N -->|yes| O[Standalone Codex<br/>general trigger]
+    N -->|no| I
+    K --> I[Labels + sticky<br/>with the routing line]
     L --> I
+    O --> I
     I --> M[Codex, Qodo and human review<br/>proceed in parallel]
 ```
 
@@ -134,6 +148,11 @@ lives in `core/rules.py`.
 |---|---|---|
 | security_related (P) | band high at 0.80, mid at 0.40 | The security band on the sticky; inputs below |
 | Security post rule | (Layer 1 hit, or P at 0.80, or P at 0.40 with blast_radius 4+) and concurrence P at 0.40; or any Layer 1 critical hit | One standalone `@codex security review` comment. Once only: the marker flag plus a comment scan dedupe it, and wave dedupe suppresses it if a same-wave PR already posted |
+| Codex general invocation (v2.7.0, live) | Routing default for non-security PRs, unless the trivial class (below) or a gated class (docs-only, dependabot author). Security post takes precedence: never both | One standalone `@codex review` comment, once only: its own marker flag plus a comment scan, and an existing Codex review already on the PR is never doubled |
+| Routing: the trivial class | Every signal present and agreeing low: diff at most 10 lines in at most 2 files, P(changes_behavior) under 0.10, breakage_risk 0, P(low_risk) at 0.90, codex_worth at most 1, effort exactly effort:xs, security band low, no Layer 1 hit, no specialty pick, no perf flag. Any missing signal routes to run | The only skip band in the router: Codex none, Qodo would-skip, checks floor-only, scan would-skip-standard (the last three are shadow records) |
+| Routing: security scan (v2.7.0) | Deep at band mid (0.40) and up, a Layer 1 security hit, or a fired post. Would-skip-standard only inside the trivial class AND zero never-skip file classes (dependency manifests and lockfiles, workflow and action definitions, auth/secrets/env-adjacent paths, install scripts) AND a diff stat that loaded | Deep is a live decision: it routes the repo's deep scan variant where one is wired, and is recorded where none exists yet. Would-skip-standard is shadow: recorded, the standard scan still runs |
+| Routing: Qodo (v2.7.0) | Would-skip only in the trivial class or a gated class | Shadow: recorded in the marker and on the sticky, Qodo still runs. Enforcement waits on the Dec 15 shadow recheck |
+| Routing: check depth (v2.7.0) | Extended adds from signals: perf flag adds perf-checks, breakage 3+ or blast 4+ adds full-test-suite. Floor-only only in the trivial class | Shadow: recorded. The mandatory floor is never an output: routing can only add optional checks or record would-skips |
 | type:security warrant | Layer 1 hit, a human security label, secrets_in_text at 0.80, or P at 0.40 with the category agreeing, or a fired post | The type:security label |
 | owner_decision, owner_mustdo | 0.90 | owner-decision / owner-mustdo labels; ship tier becomes Owner must look, review level L4 |
 | priority | winning choice, clamped by repo tier | Priority label on the PR and the linked issue |
@@ -147,13 +166,26 @@ lives in `core/rules.py`.
 | Review level, derived in code | L0 to L4 | Printed on the sticky. L2 floor when a Codex post fires, L3 floor when the @claude gate below would fire, L4 on owner look. Record-only: it routes nothing by itself |
 | @claude deep-review gate | breakage 3+, or 2 with blast 4+; and 400+ diff lines or 15+ files; flagship/active tier repos only; once per PR | Nothing today: scored and logged, never posted (record-only, daily budgets 2 per repo and 6 fleet in the constants). The one scored branch that does not invoke |
 
-Two things Jev does not invoke, to be clear: Codex's general
-review is Codex's own auto-review, not something Jev triggers,
-and there is no CI router: the ship tier and review level are
-printed on the sticky and change no CI behaviour.
+Since v2.7.0 Jev is also the router. One line for the trust
+posture: Jev has earned routing authority over reviewer and
+scan depth, enforcement still graduates through shadow
+evidence, and the mandatory floor is untouched in this
+release. The Codex tiers and the deep scan route are live
+decisions. Qodo would-skip, scan would-skip, and check depth
+are shadow records in v2.7.0: they change nothing that runs,
+they exist so the Dec 15 shadow recheck can judge them on
+real PRs before anything is enforced. The @claude gate stays
+record-only, and the ship tier and review level still route
+nothing by themselves. The routing uses only the judgments
+Jev already asks for, plus Layer 1 facts: no new questions,
+no extra model call, so the calibration history stays
+comparable.
 
 The hidden marker in the sticky persists, per PR: the labels
-applied to the PR and its issue, both Codex delivery flags,
+applied to the PR and its issue, the Codex delivery flags
+(security, standalone, and general since v2.7.0), the routing
+record (all four decisions plus the signal values behind
+them, so a recheck can audit every PR from markers alone),
 the run count, and the winner probabilities for effort (with
 margin), owner_decision, owner_mustdo and perf_risk. That
 persistence is what makes the 0.90 and 0.70 bars judgeable by
@@ -247,6 +279,23 @@ Tracked at every recheck, reported, not headline.
 | Test-gap precision | Correct test-gap flags / all flags | 80.0% (32/40, v7), up from 52.4% in v6 |
 | Cost per processed PR | (Decisions API spend + Jev job CI minutes) / PRs processed | Model spend about $0.0004 per PR (two calls at the per-call price measured in recheck v3); CI minutes ride inside the existing review workflow and are not split out |
 | Coverage | Eligible PRs Jev actually judged / all eligible PRs. Adoption context, not success | 93.9% (v7); 96.1% in the Dec 10 week excluding docs-only and dependabot |
+| General-review invocation precision | Invoked general reviews that found something real / all general invocations | Not yet measured: general reviews were never judged while auto-review ran them. Baseline set by the Dec 15 shadow recheck and recheck v8 |
+| Reviewer noise | Qodo and Codex comments on PRs that merged unchanged: attention spent on reviews that changed nothing | Not yet measured: the v2.7.0 shadow routing records are what make it countable. Baseline from the first shadow cycle |
+
+### Routing calibration (v2.7.0)
+
+The routing bands were replayed over the judged recheck
+corpora before shipping (v5 to v7, 597 PRs, the same judges'
+ground truth as the metrics above). What history could not
+calibrate is labelled a starting band, to be re-calibrated by
+the Dec 15 shadow recheck and recheck v8.
+
+| Routing output | Band shipped | Historical N | Share | Misses | Status |
+|---|---|---|---|---|---|
+| Security scan deep | Band mid (0.40) and up, a Layer 1 security hit, or a fired security post | 597 judged | Deep share 51.9% (310/597): the band geometry is broad because half the corpus bands mid or high | 0 of 39 security ground-truth PRs (should-escalate or stamp-warranted) routed below deep, in every version window | Calibrated |
+| Trivial class (Codex none, Qodo would-skip, checks floor-only, scan would-skip) | The full conjunction in the routing table above | 597 judged, subset the corpora can express | At most 4.7%: 28/597 pass even the expressible subset (breakage 0, no behavior change, low band, P(security) at most 0.10), and the full conjunction (size, effort, worth, low-risk, no Layer 1 hit) is narrower | 0 judged-bad outcomes in the 28 (no should-escalate, no warranted stamp, every label set judged correct). Five of the 28 carried a hard test-gap flag Jev itself raised and judges scored wrong; that is Jev's own flag erring, not a reviewer catching something, and the size conditions are what stand between those PRs and the real skip class | Calibrated as an upper bound; the size, effort, worth, and low-risk conditions are starting values the Dec 15 recheck re-judges on real would-skips |
+| Codex general invocation | Default for every non-trivial, non-security, non-gated PR | No judged history: general reviews ran as Codex auto-review and were never scored | The remainder after security and trivial | Precision not measurable on history | Starting band |
+| Check depth adds | Perf flag; breakage 3+ or blast 4+ | 597 judged | Extended set 21.3% (127/597) | Proxy only: of the 25 test-gap firings inside the set, 16 were judged correct | Starting band |
 
 ### Definitions
 
@@ -304,13 +353,21 @@ weekly review-stack audit, in the fleet's recheck archive.
 - Wave dedupe keys on normalized title plus identical file
   paths. It works and it is crude; a model-side wave signal
   would be a better input.
-- Already filed from a parallel review of this codebase, and
-  deliberately not duplicated here: validate Decisions
-  answers at the transport boundary (issue 13 in this repo),
-  typed data contracts plus a CI gate (issue 14), and fuzz
-  coverage for the sticky and Codex state parsers (issue 15).
-  A simplification epic from the same review is expected;
-  the language stays Python by settled decision.
+- The routing programme is tracked in epic 26 of this repo.
+  Its graduation path: the Dec 15 shadow recheck (issue 35)
+  returns an ENFORCE / NARROW / KEEP SHADOW verdict on the
+  shadow outputs, which gates Qodo enforcement (issue 37)
+  and the per-repo check catalogues (issue 38). The owner
+  flips Codex auto-review off per repo once its v2.7.0 pin
+  is live (issue 36): flipping earlier leaves a gap where
+  neither auto-review nor Jev invokes Codex.
+- From the parallel review of this codebase: transport
+  validation (issue 13) and parser fuzzing (issue 15) shipped
+  inside v2.7.0, because the router acts on those scores and
+  parses that state. Typed data contracts plus a CI gate
+  (issue 14) are deferred to v2.8.0 with the reason recorded
+  on the issue. The language stays Python by settled
+  decision.
 
 ## Appendix: the code, file by file
 
@@ -321,13 +378,13 @@ weekly review-stack audit, in the fleet's recheck archive.
 | `jev/transport/fetch.py` | Fetch stage | Builds the PR bundle every stage reads |
 | `jev/core/rules.py` | Layer 1 rules, label schema | The deterministic evidence layer |
 | `jev/core/questions.py` | Job sheet + state builders | What Jev is asked, and over what |
-| `jev/transport/api.py` | Jev and GitHub HTTP clients | The only network code besides search |
-| `jev/core/decide.py` | decide(), ship tiers, wave grouping | Decisions in code, not in the model |
+| `jev/transport/api.py` | Jev and GitHub HTTP clients, answer validation | The only network code besides search; malformed Decisions answers fail closed here |
+| `jev/core/decide.py` | decide(), ship tiers, wave grouping, the routing table | Decisions in code, not in the model |
 | `jev/transport/wave_search.py` | Org wave search | Stops duplicate escalations across repos |
-| `jev/output/apply.py` | Act stage | Labels, the Codex trigger, the sticky write |
+| `jev/output/apply.py` | Act stage | Labels, the Codex triggers, the sticky write |
 | `jev/output/sticky.py` | Sticky rendering + marker state | The visible verdict and its memory |
-| `jev/tests/test_behaviour.py` | Main suite, 157 checks | Thresholds, labels, escalation, sticky |
-| `jev/tests/test_regressions.py` | Regression suites, 105 checks | Wave/tiers, test-gap corpus, marker persistence |
+| `jev/tests/test_behaviour.py` | Main suite, 200 checks | Thresholds, labels, escalation, routing, transport validation |
+| `jev/tests/test_regressions.py` | Regression suites, 111 checks | Wave/tiers, test-gap corpus, marker persistence, parser fuzz |
 | `qodo-config/action.yml` | Qodo config delivery | Separate job, separate action |
 ## Version history
 
@@ -370,6 +427,40 @@ since v1.0.0.
   rendering and its tests deleted; stale descriptions in
   action.yml and the test header fixed. A fresh reader traced
   a PR through the new layout to verify.
+- v2.7.0 (2026-12-11): Jev becomes the reviewer and scan
+  router. Capabilities: a routing table in decide() decides
+  four outputs per PR from the existing scores plus Layer 1
+  facts, with no new questions and no extra model call. The
+  Codex general invocation is live: non-security PRs get a
+  standalone `@codex review` from Jev by default, fire-once,
+  security invocation takes precedence, an existing Codex
+  review is never doubled, and docs-only and dependabot PRs
+  never fire. The security scan gains a named route: deep is
+  a live decision at band mid (0.40) and up, and
+  would-skip-standard starts in shadow behind the router's
+  hardest exclusions (manifests, lockfiles, workflows, auth
+  and env-adjacent paths, install scripts). Qodo would-skip
+  and optional-check depth also start in shadow, recorded in
+  the marker with their signal values and shown as one
+  routing line on the sticky, the only visible sticky change
+  for PRs that do not invoke. Thresholds shipped with
+  calibration labels, replayed over 597 judged PRs (rechecks
+  v5 to v7): the security deep route is calibrated (zero
+  misses on 39 ground-truth PRs), the trivial skip class is
+  calibrated as an upper bound (at most 4.7% of PRs, zero
+  judged-bad outcomes), and the general-invocation and
+  check-depth bands are starting bands. Also in this release:
+  Decisions answers are validated at the transport boundary
+  and fail closed (issue 13), the comment parsers gained
+  a seeded fuzz suite (issue 15), and bare GitHub default
+  labels (bug, documentation, duplicate, enhancement,
+  question) are no longer misread as repo specialties
+  (pr-agent-settings issue 38). Graduation path: the Dec
+  15 shadow recheck judges every shadow record on real PRs
+  and returns the ENFORCE / NARROW / KEEP SHADOW verdict
+  that gates enforcement (epic 26). Adopters have nothing to
+  do beyond the pin bump; per repo, the owner turns Codex
+  auto-review off only after the v2.7.0 pin is live there.
 
 ## Operating notes
 

@@ -29,6 +29,7 @@ def marker_body(
     adds_pr,
     adds_issue,
     codex_now,
+    general_now=False,
     issue_number=None,
     skipped=None,
     escalated=False,
@@ -122,6 +123,28 @@ def marker_body(
             else "posted earlier"
         )
         lines.append(f"🛡️ Codex security review: standalone comment {who} · {delivery}")
+    if general_now or d.get("codex_general_before"):
+        if d.get("codex_general_existing_review"):
+            gdelivery = "state: an existing Codex review was found, not invoked again"
+        elif general_now and codex_identity == "github-actions[bot]":
+            gdelivery = (
+                "state: **not delivered (bot mentions do "
+                "not trigger Codex; PAT does not reach "
+                "this repo)** · invocation is record-only "
+                "here"
+            )
+        elif general_now:
+            gdelivery = "state: posted, awaiting Codex"
+        else:
+            gdelivery = "state: posted earlier"
+        gwho = (
+            f"posted as {_code_span(str(codex_identity))}"
+            if general_now and codex_identity
+            else "posted earlier"
+        )
+        lines.append(
+            f"💬 Codex general review: standalone comment {gwho} · {gdelivery}"
+        )
     if d.get("wave_sibling"):
         sib = d["wave_sibling"]
         lines.append(
@@ -148,6 +171,8 @@ def marker_body(
             "yes" if d.get("perf_flag") else "no" if pp is not None else "—"
         )
         lines.append(risk)
+    if d.get("routing"):
+        lines.append(routing_line(d["routing"]))
     if d.get("test_gap_flag"):
         gap = d.get("test_gap") or {}
         if gap.get("status") == "hard":
@@ -296,6 +321,39 @@ def codex_section(d):
     return lines
 
 
+def routing_line(routing):
+    """The one compact routing line (v2.7.0): the Codex tier and
+    the deep security scan are live decisions; the Qodo, scan
+    would-skip, and check-depth decisions are shadow records,
+    labelled as such so nobody reads them as enforcement."""
+    codex = routing.get("codex") or "none"
+    codex_txt = {
+        "security": "Codex **security** (live)",
+        "general": "Codex **general** (live)",
+        "none": "Codex none",
+    }.get(codex, "Codex none")
+    scan = routing.get("security_scan") or "standard"
+    scan_txt = {
+        "deep": "security scan **deep**",
+        "standard": "security scan standard",
+        "would-skip-standard": "security scan would-skip (shadow)",
+    }.get(scan, "security scan standard")
+    qodo_txt = (
+        "Qodo would-skip (shadow)"
+        if routing.get("qodo") == "would-skip"
+        else "Qodo run (shadow)"
+    )
+    checks = routing.get("checks") or "standard"
+    if checks == "extended":
+        adds = ", ".join(routing.get("checks_adds") or [])
+        checks_txt = f"checks extended: {adds} (shadow)"
+    elif checks == "floor-only":
+        checks_txt = "checks floor only (shadow)"
+    else:
+        checks_txt = "checks standard (shadow)"
+    return f"🧭 Routing: {codex_txt} · {scan_txt} · {qodo_txt} · {checks_txt}"
+
+
 def claude_escalation_comment(d):
     """The would-be deep-review comment text (record-only mode: built
     and logged, never posted). Review-only instruction first, then
@@ -349,6 +407,7 @@ def find_marker(comments, extra_authors=()):
         "issue_number": None,
         "codex_posted": False,
         "codex_standalone_posted": False,
+        "codex_general_posted": False,
         "runs": 0,
     }
 

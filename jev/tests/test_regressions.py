@@ -1174,7 +1174,113 @@ def marker_persistence_tests():
     return 0 if ok else 1
 
 
+def fuzz_tests():
+    """Parser fuzz (issue 15): seeded, deterministic, stdlib only.
+
+    Properties over arbitrary comment text: find_marker and
+    codex_security_state never raise; state comes only from a
+    trusted author; a malformed marker never shadows a valid one
+    later in the thread; oversized input terminates."""
+    ok = True
+
+    def check(name, cond):
+        nonlocal ok
+        print(("PASS " if cond else "FAIL ") + name)
+        ok = ok and bool(cond)
+
+    import random
+
+    rng = random.Random(20261211)
+    fragments = [
+        "<!-- jev-tag:v1 ",
+        " -->",
+        '{"pr_applied": ["P0"], "codex_posted": true}',
+        '{"a": {"b": {"c": 1}}}',
+        "{",
+        "}",
+        '"',
+        "\\",
+        "\n",
+        "🎉",
+        "@codex review",
+        "codex-review-state:v1 ",
+        '{"security_review": {"status": "completed"}}',
+        "x" * 500,
+    ]
+    authors = ["mallory", "dependabot[bot]", "someone", "github-actions[bot]"]
+    trusted = {"github-actions[bot]"}
+    never_raised = True
+    forged_never_trusted = True
+    state_only_from_trusted = True
+    for _ in range(600):
+        body = "".join(rng.choice(fragments) for _ in range(rng.randint(1, 14)))
+        author = rng.choice(authors)
+        comments = [{"user": {"login": author}, "body": body}]
+        try:
+            comment, state = find_marker(comments)
+            codex_security_state(comments)
+        except Exception:
+            never_raised = False
+            break
+        if comment is not None and author not in trusted:
+            forged_never_trusted = False
+        if state.get("codex_posted") and author not in trusted:
+            state_only_from_trusted = False
+    check("fuzz: parsers never raise on arbitrary text", never_raised)
+    check("fuzz: forged marker from untrusted author ignored", forged_never_trusted)
+    check("fuzz: state only ever from a trusted author", state_only_from_trusted)
+    # Oversized payload terminates and parses as no marker.
+    big = [{"user": {"login": "mallory"}, "body": "🎉" * 100000 + "{" * 50000}]
+    try:
+        comment, state = find_marker(big)
+        codex_security_state(big)
+        oversized_ok = comment is None
+    except Exception:
+        oversized_ok = False
+    check("fuzz: oversized input terminates, no marker", oversized_ok)
+    # A malformed newer marker never shadows a valid older one.
+    valid = marker_comment(
+        {
+            "pr_applied": ["P2"],
+            "issue_applied": [],
+            "issue_number": None,
+            "codex_posted": True,
+            "codex_standalone_posted": True,
+            "runs": 3,
+        }
+    )
+    malformed = {
+        "user": {"login": "github-actions[bot]"},
+        "body": '<!-- jev-tag:v1 {"pr_applied": [ --> trailing',
+    }
+    comment, state = find_marker([valid, malformed])
+    check(
+        "fuzz: malformed marker does not shadow a valid one",
+        comment is valid and state.get("codex_posted") is True,
+    )
+    # Nested and unbalanced brace text around a state block.
+    tricky = [
+        {
+            "user": {"login": "chatgpt-codex-connector[bot]"},
+            "body": (
+                "codex-review-state:v1 "
+                '{"security_review": {"status": "completed", "x": {"y": 1}}}'
+                " }}} {{{"
+            ),
+        }
+    ]
+    check(
+        "fuzz: nested state block still parses",
+        codex_security_state(tricky) == "completed",
+    )
+    print("REGRESSION fuzz " + ("OK" if ok else "FAILED"))
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
     sys.exit(
-        wave_and_tier_tests() or testgap_corpus_tests() or marker_persistence_tests()
+        wave_and_tier_tests()
+        or testgap_corpus_tests()
+        or marker_persistence_tests()
+        or fuzz_tests()
     )

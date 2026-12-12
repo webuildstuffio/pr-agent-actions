@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 
 # Re-exports: run.py and the tests import these from here.
 from core.rules import (
+    DEP_MANIFESTS,
+    LOCK_BASENAMES,
     SCHEMA_EFFORTS,
     SCHEMA_PRIORITIES,
     SCHEMA_THEMES,
@@ -32,7 +34,7 @@ SEC_MID = 0.40  # P(security) mid band
 
 # Step version (the marker schema stays jev-tag:v1).
 # History: jev/README.md, Version history.
-VERSION = "2.6.1"
+VERSION = "2.7.0"
 
 CLAUDE_ESCALATION_MODE = "record-only"
 CLAUDE_ESCALATION_COMMENT = (
@@ -44,6 +46,25 @@ CLAUDE_ESCALATION_MIN_LINES = 400  # gate: large diff by changed lines...
 CLAUDE_ESCALATION_MIN_FILES = 15  # ...or by file count
 
 PERF_FLAG_MIN = 0.70  # P(perf risk) at/above this flags the PR
+
+# Review routing (v2.7.0): which reviewers and optional checks a
+# PR gets, decided from the scores above plus Layer 1 facts. No
+# new questions: every input already exists. Posture: the
+# reviewers are cheap, so the default is RUN; the only skip band
+# is the trivial class below, where EVERY signal must be present
+# and agree low. A missing signal can never make a PR trivial.
+# Calibration (judged corpora v5-v7, 597 PRs): the subset of
+# this class the corpora can express (breakage 0, no behavior
+# change, low band, P(security) <= 0.10) is 28/597 (4.7%) with
+# zero judged-bad outcomes; the full conjunction below is
+# narrower. Security deep route (band mid/high or a post):
+# zero misses on all 39 security ground-truth PRs in 597.
+ROUTE_TRIVIAL_MAX_LINES = 10  # one-liner class: total diff lines
+ROUTE_TRIVIAL_MAX_FILES = 2
+ROUTE_TRIVIAL_MAX_BEHAVIOR_P = 0.10  # P(changes_behavior) below
+ROUTE_TRIVIAL_MIN_LOW_RISK_P = 0.90  # P(low_risk) at/above
+ROUTE_TRIVIAL_MAX_WORTH = 1  # codex_worth score at/below
+ROUTE_TRIVIAL_EFFORT = "effort:xs"  # lowest effort band only
 ISSUE_READY_LOW_MAX = 0.40  # P(issue ready) below this flags the issue
 USER_IMPACT_MIN = 0.50  # min choice probability to act on impact
 # The user-facing matcher and the comment-text builders live in
@@ -533,6 +554,23 @@ def decide(bundle, l1, jev, prior=None):
     d["review_level"] = level
     d["review_level_name"] = REVIEW_LEVEL_NAMES[level]
 
+    # --- Review routing (v2.7.0): Codex tier (live), Qodo
+    # would-skip (shadow), optional-check depth (shadow). See
+    # route_reviewers below; the @claude gate above stays
+    # record-only and is not part of the routing outputs.
+    # abstained is set here, ahead of its label-gating use below,
+    # because the router reads it: no scores, no skip band.
+    d["abstained"] = jev is None
+    d["routing"] = route_reviewers(
+        d,
+        l1,
+        docs_only_flag=bool(docs_only(bundle)),
+        author=bundle.get("pr_author") or "",
+        diff_lines=diff_lines,
+        files_changed=len(files),
+        paths=[f.get("path") or "" for f in files],
+    )
+
     desired = (
         [d["priority"]] + [f"type:{t}" for t in types] + themes + d["owner_labels"]
     )
@@ -662,6 +700,186 @@ def ship_tier_and_level(
     if owner_look:
         level = 4
     return tier, level
+
+
+# Security-scan would-skip exclusions (v2.7.0): file classes
+# that keep the standard scan on regardless of scores, checked
+# from paths directly so the exclusion holds even when a Layer 1
+# category matcher missed. A missed security finding is the
+# worst miss class in the router, so this list errs wide.
+SCAN_SKIP_EXCLUDED_BASENAMES = {"action.yml", "action.yaml"}
+SCAN_SKIP_INSTALL_BASENAMES = {
+    "install.sh",
+    "install.ps1",
+    "install.bat",
+    "setup.py",
+    "setup.sh",
+    "postinstall.sh",
+}
+SCAN_SKIP_EXCLUDED_CATEGORIES = {"auth", "secrets", "dependencies", "infra-CI"}
+
+
+def scan_skip_excluded(paths, l1):
+    """True when any changed file is in a never-skip class for
+    the security scan: dependency manifests or lockfiles,
+    workflow or action definitions, auth/secrets/dependency/CI
+    Layer 1 categories, env files, or install scripts."""
+    cats = set((l1 or {}).get("categories") or [])
+    if cats & SCAN_SKIP_EXCLUDED_CATEGORIES:
+        return True
+    for path in paths or []:
+        comps = [c for c in (path or "").lower().split("/") if c]
+        if not comps:
+            continue
+        base = comps[-1]
+        if base in DEP_MANIFESTS or base in LOCK_BASENAMES:
+            return True
+        if comps[:2] == [".github", "workflows"]:
+            return True
+        if base in SCAN_SKIP_EXCLUDED_BASENAMES:
+            return True
+        if base in SCAN_SKIP_INSTALL_BASENAMES:
+            return True
+        if base == ".env" or base.startswith(".env."):
+            return True
+    return False
+
+
+def route_reviewers(
+    d, l1, *, docs_only_flag, author, diff_lines, files_changed, paths=()
+):
+    """The v2.7.0 routing table: four decisions from existing
+    scores plus Layer 1 facts, each with its band reason and the
+    signal values that produced it (persisted in the marker so a
+    shadow recheck can audit every PR, not a sample).
+
+    Codex is LIVE: "security" is the pre-2.7.0 post rule,
+    "general" posts the standalone @codex review trigger,
+    "none" posts nothing. The security scan's deep route is a
+    LIVE decision; its would-skip-standard route is SHADOW.
+    Qodo and the optional-check depth are SHADOW: recorded,
+    never enforced in this release. The mandatory check floor
+    is not an output: routing can only add optional checks or
+    record would-skips, never remove a mandatory check.
+
+    Posture: default is RUN. The trivial class is the only skip
+    band, and it is a conjunction: size, behavior, breakage,
+    low-risk, worth, and effort signals must ALL be present and
+    agree low, with no Layer 1 hit, no specialty pick, and no
+    perf flag. Any missing or upward signal routes to run."""
+    signals = {
+        "diff_lines": diff_lines,
+        "files_changed": files_changed,
+        "p_changes_behavior": d.get("p_changes_behavior"),
+        "breakage_risk": d.get("breakage_risk"),
+        "codex_worth": d.get("codex_worth_score"),
+        "p_low_risk": d.get("p_low_risk"),
+        "p_security": d.get("p_security_jev"),
+        "effort": d.get("effort"),
+        "ship_tier": d.get("ship_tier"),
+        "security_band": d.get("security_band"),
+        "docs_only": bool(docs_only_flag),
+        "layer1_any": bool((l1 or {}).get("any")),
+    }
+    gated = None
+    if author == "dependabot[bot]" or author.startswith("dependabot"):
+        gated = "dependabot author (gated class)"
+    elif docs_only_flag:
+        gated = "docs-only (gated class)"
+    cb = signals["p_changes_behavior"]
+    low = signals["p_low_risk"]
+    worth = signals["codex_worth"]
+    trivial = bool(
+        gated is None
+        and not d.get("abstained")
+        and files_changed >= 1
+        and diff_lines <= ROUTE_TRIVIAL_MAX_LINES
+        and files_changed <= ROUTE_TRIVIAL_MAX_FILES
+        and cb is not None
+        and cb < ROUTE_TRIVIAL_MAX_BEHAVIOR_P
+        and d.get("breakage_risk") == 0
+        and low is not None
+        and low >= ROUTE_TRIVIAL_MIN_LOW_RISK_P
+        and worth is not None
+        and worth <= ROUTE_TRIVIAL_MAX_WORTH
+        and d.get("effort") == ROUTE_TRIVIAL_EFFORT
+        and d.get("security_band") == "low"
+        and not signals["layer1_any"]
+        and not d.get("specialty_labels")
+        and not d.get("perf_flag")
+    )
+    if d.get("codex_post"):
+        codex, codex_reason = "security", "security post rule fired"
+    elif gated:
+        codex, codex_reason = "none", gated
+    elif d.get("abstained"):
+        codex, codex_reason = "none", "model unavailable: no scores to route on"
+    elif trivial:
+        codex, codex_reason = "none", "trivial: every signal present and low"
+    else:
+        codex, codex_reason = "general", "default: full reviewer stack"
+    if gated:
+        qodo, qodo_reason = "would-skip", gated
+    elif trivial:
+        qodo, qodo_reason = "would-skip", "trivial: every signal present and low"
+    else:
+        qodo, qodo_reason = "run", "default: full reviewer stack"
+    # Security scan (its own output, not part of checks below):
+    # elevated security routes to the deep scan, LIVE as a
+    # decision (the record routes the repo's deep/weekly scan
+    # variant where one is wired). would-skip-standard is
+    # SHADOW and carries the router's hardest exclusions: the
+    # full trivial agreement AND zero never-skip file classes
+    # AND a diff stat that actually loaded (files present).
+    excluded = scan_skip_excluded(paths, l1)
+    if (
+        d.get("security_band") in ("mid", "high")
+        or (l1 or {}).get("security_hard", (l1 or {}).get("hard"))
+        or d.get("codex_post")
+    ):
+        scan, scan_reason = "deep", "elevated security signal (live decision)"
+    elif trivial and not excluded:
+        scan, scan_reason = (
+            "would-skip-standard",
+            "trivial and zero never-skip file classes (shadow)",
+        )
+    else:
+        scan, scan_reason = "standard", "default: standard scan runs"
+    # Optional-check depth (shadow). Adds are named from signals
+    # the fleet actually has checks for; a repo with no optional
+    # catalogue records floor-only rather than invented checks.
+    # The security scan is not an add here: it is its own output.
+    adds = []
+    if d.get("perf_flag"):
+        adds.append("perf-checks")
+    blast = d.get("blast_radius")
+    if (d.get("breakage_risk") is not None and d["breakage_risk"] >= 3) or (
+        blast is not None and blast >= 4
+    ):
+        adds.append("full-test-suite")
+    if gated or trivial:
+        checks, checks_adds = "floor-only", []
+        checks_reason = gated or "trivial: optional checks would-skip (shadow)"
+    elif adds:
+        checks, checks_adds = "extended", adds
+        checks_reason = "signals add optional depth (shadow)"
+    else:
+        checks, checks_adds = "standard", []
+        checks_reason = "default: floor plus usual optional set (shadow)"
+    return {
+        "codex": codex,
+        "codex_reason": codex_reason,
+        "qodo": qodo,
+        "qodo_reason": qodo_reason,
+        "security_scan": scan,
+        "security_scan_reason": scan_reason,
+        "scan_skip_excluded": bool(excluded),
+        "checks": checks,
+        "checks_adds": checks_adds,
+        "checks_reason": checks_reason,
+        "trivial": trivial,
+        "signals": signals,
+    }
 
 
 def normalize_title(title):
