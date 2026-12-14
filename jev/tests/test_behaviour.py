@@ -50,14 +50,22 @@ from transport.api import (
 )
 from transport.fetch import parse_linked_issue
 
+from tests.scaffolding import (
+    Checker,
+    FakeGh,
+    FakeGh2,
+    RecGh,
+    base_answers,
+    base_bundle,
+    make_crit,
+    make_plain,
+    marker_comment,
+)
+
 
 def self_test():
-    ok = True
-
-    def check(name, cond):
-        nonlocal ok
-        print(("PASS " if cond else "FAIL ") + name)
-        ok = ok and bool(cond)
+    _c = Checker()
+    check = _c.check
 
     check("linked Closes", parse_linked_issue("Fixes #12\nRefs #34") == 12)
     check("linked Refs", parse_linked_issue("Refs #34") == 34)
@@ -90,8 +98,8 @@ def self_test():
         "issue": None,
     }
     check("layer1 clean", not layer1(b2)["any"])
-    crit = {"hits": [], "any": True, "critical": True, "categories": []}
-    plain = {"hits": [], "any": False, "critical": False, "categories": []}
+    crit = make_crit()
+    plain = make_plain()
     check("clamp casual P0->P2", clamp_priority(0, "casual", plain, "low") == 2)
     check(
         "clamp flagship crit P0 stays", clamp_priority(0, "flagship", crit, "high") == 0
@@ -620,64 +628,7 @@ def self_test():
         "Deterministic evidence (facts only" in st_ev
         and "- auth: src/auth/login.ts" in st_ev,
     )
-    print("SELF-TEST " + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
-
-
-class FakeGh:
-    """Minimal Gh stand-in: no comments, label POSTs can be made to
-    fail, comment POSTs are captured."""
-
-    def __init__(self, fail_labels=False):
-        self.fail_labels = fail_labels
-        self.posts = []
-
-    def get_all(self, path):
-        return []
-
-    def call(self, method, path, body=None, ok_missing=False):
-        if path.endswith("/labels"):
-            if self.fail_labels:
-                raise GhError("boom")
-            return {}
-        if path.endswith("/comments"):
-            self.posts.append(body)
-            return {}
-        return {}
-
-
-class FakeGh2:
-    """Gh stand-in with a preset comment history; records label posts
-    per issue number and comment posts."""
-
-    def __init__(self, comments=None, fail_comments=False):
-        self.comments = comments or []
-        self.fail_comments = fail_comments
-        self.label_posts = {}
-        self.comment_posts = []
-
-    def get_all(self, path):
-        if self.fail_comments:
-            raise GhError("boom")
-        return self.comments
-
-    def call(self, method, path, body=None, ok_missing=False):
-        if path.endswith("/labels"):
-            num = int(path.split("/")[-2])
-            self.label_posts[num] = body["labels"]
-            return {}
-        if path.endswith("/comments"):
-            self.comment_posts.append(body)
-            return {}
-        return {}
-
-
-def marker_comment(state):
-    return {
-        "id": 424242,
-        "user": {"login": "github-actions[bot]"},
-        "body": "<!-- jev-tag:v1 " + json.dumps(state) + " --> x",
-    }
+    return _c.finish("SELF-TEST")
 
 
 class PagedGh(Gh):
@@ -693,12 +644,8 @@ class PagedGh(Gh):
 
 
 def apply_tests():
-    ok = True
-
-    def check(name, cond):
-        nonlocal ok
-        print(("PASS " if cond else "FAIL ") + name)
-        ok = ok and bool(cond)
+    _c = Checker()
+    check = _c.check
 
     pages = [[{}] * 100, [{}] * 100, [{}] * 37]
     got = PagedGh(pages).get_all("/x")
@@ -832,28 +779,17 @@ def apply_tests():
         "standalone flag dedupes the standalone post",
         out["codex_posted_now"] is False and out["codex_standalone_posted"] is False,
     )
-    print("APPLY-TEST " + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
+    return _c.finish("APPLY-TEST")
 
 
-def v2_tests():
+def restyle_labels_tests():
     """Comment restyle, missing-issue flag, label guard, specialty
     labels, perf/readiness questions, user-impact labels, Codex
     focus text, and the record-only escalation gate."""
-    ok = True
+    _c = Checker()
+    check = _c.check
 
-    def check(name, cond):
-        nonlocal ok
-        print(("PASS " if cond else "FAIL ") + name)
-        ok = ok and bool(cond)
-
-    plain = {
-        "hits": [],
-        "any": False,
-        "critical": False,
-        "categories": [],
-        "hard": False,
-    }
+    plain = make_plain(hard=True)
     labels = [
         {"name": "P2", "description": ""},
         {"name": "type:feature", "description": ""},
@@ -862,42 +798,10 @@ def v2_tests():
         {"name": "user-facing", "description": "Touches what users see"},
     ]
 
-    def mk_bundle(**over):
-        b = {
-            "repo": "webuildstuffio/x",
-            "pr_number": 3,
-            "pr_title": "t",
-            "pr_body": "",
-            "pr_author": "a",
-            "pr_labels": [],
-            "files": [],
-            "issue": None,
-            "tier": "flagship",
-            "readme": "",
-            "agents": "",
-            "repo_labels": None,
-        }
-        b.update(over)
-        return b
+    mk_bundle = base_bundle
 
     def mk_answers(**over):
-        a = {
-            "security_related": {"type": "noul", "noul": 0.1},
-            "blast_radius": {"type": "score", "score": 1.0},
-            "change_type": {
-                "type": "choice",
-                "choice": "feature",
-                "probabilities": {"feature": 0.9},
-            },
-            "priority": {
-                "type": "choice",
-                "choice": "P2",
-                "probabilities": {"P2": 0.8},
-            },
-            "codex_worth": {"type": "score", "score": 1.0},
-        }
-        a.update(over)
-        return {"answers": a}
+        return base_answers({"codex_worth": {"type": "score", "score": 1.0}}, **over)
 
     # --- specialty labels
     check(
@@ -1351,47 +1255,16 @@ def v2_tests():
         saved.get("escalation_noted") is True
         and "@claude" not in json.dumps(gh.comment_posts),
     )
-    print("V2-TEST " + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
+    return _c.finish("V2-TEST")
 
 
-class RecGh:
-    """Recording Gh stand-in: captures every call so tests can see
-    WHICH client (workflow token vs mention PAT) made it."""
-
-    def __init__(self, comments=None):
-        self.comments = comments or []
-        self.calls = []
-
-    def get_all(self, path):
-        return self.comments
-
-    def call(self, method, path, body=None, ok_missing=False):
-        self.calls.append((method, path, body))
-        return {}
-
-    def sticky_writes(self):
-        return [
-            c
-            for c in self.calls
-            if c[0] == "PATCH" or (c[0] == "POST" and c[1].endswith("/comments"))
-        ]
-
-    def label_writes(self):
-        return [c for c in self.calls if c[1].endswith("/labels")]
-
-
-def v21_tests():
-    """v2.1.0: the Codex mention is a delimited section inside the
+def codex_mention_tests():
+    """The Codex mention is a delimited section inside the
     sticky comment, and the sticky is created/PATCHed through the
     JEV_MENTION_PAT client when one is wired (workflow-token
     fallback otherwise)."""
-    ok = True
-
-    def check(name, cond):
-        nonlocal ok
-        print(("PASS " if cond else "FAIL ") + name)
-        ok = ok and bool(cond)
+    _c = Checker()
+    check = _c.check
 
     check("version is 2.7.0", VERSION == "2.7.0")
     auth_hit = {
@@ -1716,70 +1589,31 @@ def v21_tests():
         and out["codex_posted_now"] is False
         and any("marker" in e for e in out["errors"]),
     )
-    print("V21-TEST " + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
+    return _c.finish("V21-TEST")
 
 
-def v22_tests():
-    """v2.2.0 top-5: retry + abstain, docs-only gate, Layer 1
+def gates_escalation_tests():
+    """Retry + abstain, docs-only gate, Layer 1
     refinement, standalone Codex comment discipline, dedicated
     security call state, escalation concurrence."""
-    ok = True
+    _c = Checker()
+    check = _c.check
 
-    def check(name, cond):
-        nonlocal ok
-        print(("PASS " if cond else "FAIL ") + name)
-        ok = ok and bool(cond)
+    plain = make_plain(security_hard=True)
 
-    plain = {
-        "hits": [],
-        "any": False,
-        "critical": False,
-        "categories": [],
-        "hard": False,
-        "security_hard": False,
-    }
-
-    def mk_bundle(**over):
-        b = {
-            "repo": "webuildstuffio/x",
-            "pr_number": 3,
-            "pr_title": "t",
-            "pr_body": "",
-            "pr_author": "a",
-            "pr_labels": [],
-            "files": [],
-            "issue": None,
-            "tier": "flagship",
-            "readme": "",
-            "agents": "",
-            "repo_labels": None,
-        }
-        b.update(over)
-        return b
+    mk_bundle = base_bundle
 
     def mk_answers(**over):
-        a = {
-            "security_related": {"type": "noul", "noul": 0.1},
-            "security_category": {
-                "type": "choice",
-                "choice": "none",
-                "probabilities": {"none": 0.9},
+        return base_answers(
+            {
+                "security_category": {
+                    "type": "choice",
+                    "choice": "none",
+                    "probabilities": {"none": 0.9},
+                }
             },
-            "blast_radius": {"type": "score", "score": 1.0},
-            "change_type": {
-                "type": "choice",
-                "choice": "feature",
-                "probabilities": {"feature": 0.9},
-            },
-            "priority": {
-                "type": "choice",
-                "choice": "P2",
-                "probabilities": {"P2": 0.8},
-            },
-        }
-        a.update(over)
-        return {"answers": a}
+            **over,
+        )
 
     # --- G1: call_jev retry semantics (failure-mode coverage that
     # did not exist before v2.2.0)
@@ -2187,81 +2021,48 @@ def v22_tests():
         and out["codex_standalone_posted"] is False
         and any("standalone" in e for e in out["errors"]),
     )
-    print("V22-TEST " + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
+    return _c.finish("V22-TEST")
 
 
-def v27_tests():
-    """Review routing (v2.7.0): the routing table for all four
+def routing_tests():
+    """Review routing: the routing table for all four
     outputs (Codex tier live, security scan, Qodo shadow, check
     depth shadow), the trivial-class boundaries, missing-signal
     fail-toward-run, scan never-skip exclusions, security
     precedence, general-invocation dedupe, and the sticky line."""
-    ok = True
+    _c = Checker()
+    check = _c.check
 
-    def check(name, cond):
-        nonlocal ok
-        print(("PASS " if cond else "FAIL ") + name)
-        ok = ok and bool(cond)
-
-    plain = {
-        "hits": [],
-        "any": False,
-        "critical": False,
-        "categories": [],
-        "hard": False,
-        "security_hard": False,
-    }
+    plain = make_plain(security_hard=True)
 
     def mk_bundle(**over):
-        b = {
-            "repo": "webuildstuffio/x",
-            "pr_number": 3,
-            "pr_title": "t",
-            "pr_body": "",
-            "pr_author": "nichm",
-            "pr_labels": [],
-            "files": [
+        over.setdefault("pr_author", "nichm")
+        over.setdefault(
+            "files",
+            [
                 {"path": "src/app.ts", "additions": 30, "deletions": 5},
                 {"path": "src/util.ts", "additions": 10, "deletions": 2},
                 {"path": "src/page.ts", "additions": 8, "deletions": 1},
             ],
-            "issue": None,
-            "tier": "flagship",
-            "readme": "",
-            "agents": "",
-            "repo_labels": None,
-        }
-        b.update(over)
-        return b
+        )
+        return base_bundle(**over)
 
     def mk_answers(**over):
-        a = {
-            "security_related": {"type": "noul", "noul": 0.1},
-            "blast_radius": {"type": "score", "score": 1.0},
-            "change_type": {
-                "type": "choice",
-                "choice": "feature",
-                "probabilities": {"feature": 0.9},
+        return base_answers(
+            {
+                "effort": {
+                    "type": "choice",
+                    "choice": "effort:m",
+                    "probabilities": {"effort:m": 0.8},
+                },
+                "codex_worth": {"type": "score", "score": 2.0},
+                "breakage_risk": {"type": "score", "score": 2.0},
+                "changes_behavior": {"type": "noul", "noul": 0.9},
+                "low_risk": {"type": "noul", "noul": 0.2},
+                "perf_risk": {"type": "noul", "noul": 0.1},
             },
-            "priority": {
-                "type": "choice",
-                "choice": "P2",
-                "probabilities": {"P2": 0.8},
-            },
-            "effort": {
-                "type": "choice",
-                "choice": "effort:m",
-                "probabilities": {"effort:m": 0.8},
-            },
-            "codex_worth": {"type": "score", "score": 2.0},
-            "breakage_risk": {"type": "score", "score": 2.0},
-            "changes_behavior": {"type": "noul", "noul": 0.9},
-            "low_risk": {"type": "noul", "noul": 0.2},
-            "perf_risk": {"type": "noul", "noul": 0.1},
-        }
-        a.update(over)
-        return {"answers": a}
+            **over,
+        )
 
     def trivial_answers(**over):
         a = {
@@ -2701,8 +2502,7 @@ def v27_tests():
             ' "probabilities": {"bug": 2.0}}}}'
         ),
     )
-    print("V27-TEST " + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
+    return _c.finish("V27-TEST")
 
 
 if __name__ == "__main__":
@@ -2712,9 +2512,9 @@ if __name__ == "__main__":
     results = [
         self_test(),
         apply_tests(),
-        v2_tests(),
-        v21_tests(),
-        v22_tests(),
-        v27_tests(),
+        restyle_labels_tests(),
+        codex_mention_tests(),
+        gates_escalation_tests(),
+        routing_tests(),
     ]
     sys.exit(1 if any(results) else 0)
