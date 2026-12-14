@@ -54,6 +54,12 @@ from output.sticky import (
     trigger_author,
 )
 
+from tests.scaffolding import (
+    Checker,
+    base_answers,
+    base_bundle,
+    make_plain,
+)
 from tests.test_behaviour import (
     FakeGh2,
     marker_comment,
@@ -73,64 +79,26 @@ def visible(body):
 def wave_and_tier_tests():
     """v2.3.0: wave dedupe, Risk to ship tiers, review levels,
     test gap, sticky verdict cases."""
-    ok = True
+    _c = Checker()
+    check = _c.check
 
-    def check(name, cond):
-        nonlocal ok
-        print(("PASS " if cond else "FAIL ") + name)
-        ok = ok and bool(cond)
-
-    plain = {
-        "hits": [],
-        "any": False,
-        "critical": False,
-        "categories": [],
-        "hard": False,
-        "security_hard": False,
-    }
+    plain = make_plain(security_hard=True)
     crit = dict(plain, critical=True, any=True)
 
-    def mk_bundle(**over):
-        b = {
-            "repo": "webuildstuffio/x",
-            "pr_number": 3,
-            "pr_title": "t",
-            "pr_body": "",
-            "pr_author": "a",
-            "pr_labels": [],
-            "files": [],
-            "issue": None,
-            "tier": "flagship",
-            "readme": "",
-            "agents": "",
-            "repo_labels": None,
-        }
-        b.update(over)
-        return b
+    mk_bundle = base_bundle
 
     def mk_answers(**over):
-        a = {
-            "security_related": {"type": "noul", "noul": 0.1},
-            "security_category": {
-                "type": "choice",
-                "choice": "none",
-                "probabilities": {"none": 0.9},
+        return base_answers(
+            {
+                "security_category": {
+                    "type": "choice",
+                    "choice": "none",
+                    "probabilities": {"none": 0.9},
+                },
+                "codex_worth": {"type": "score", "score": 1.0},
             },
-            "blast_radius": {"type": "score", "score": 1.0},
-            "change_type": {
-                "type": "choice",
-                "choice": "feature",
-                "probabilities": {"feature": 0.9},
-            },
-            "priority": {
-                "type": "choice",
-                "choice": "P2",
-                "probabilities": {"P2": 0.8},
-            },
-            "codex_worth": {"type": "score", "score": 1.0},
-        }
-        a.update(over)
-        return {"answers": a}
+            **over,
+        )
 
     def ans(br=None, cb=None, **over):
         if br is not None:
@@ -522,8 +490,7 @@ def wave_and_tier_tests():
         "breakage_risk" in build_questions(mk_bundle())
         and "changes_behavior" in build_questions(mk_bundle()),
     )
-    print("REGRESSION wave/tiers " + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
+    return _c.finish("REGRESSION wave/tiers")
 
 
 def testgap_corpus_tests():
@@ -1181,12 +1148,8 @@ def fuzz_tests():
     codex_security_state never raise; state comes only from a
     trusted author; a malformed marker never shadows a valid one
     later in the thread; oversized input terminates."""
-    ok = True
-
-    def check(name, cond):
-        nonlocal ok
-        print(("PASS " if cond else "FAIL ") + name)
-        ok = ok and bool(cond)
+    _c = Checker()
+    check = _c.check
 
     import random
 
@@ -1273,8 +1236,7 @@ def fuzz_tests():
         "fuzz: nested state block still parses",
         codex_security_state(tricky) == "completed",
     )
-    print("REGRESSION fuzz " + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
+    return _c.finish("REGRESSION fuzz")
 
 
 if __name__ == "__main__":
