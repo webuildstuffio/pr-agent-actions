@@ -453,6 +453,7 @@ jobs:
       issues: write
       pull-requests: write
       checks: write
+      contents: read
     name: Jev tagging
     steps:
       # Twin of the "Set PR for manual runs" step in the suggest job
@@ -474,6 +475,14 @@ jobs:
             });
             if (prs.length) { core.exportVariable('TARGET_PR', prs[0].number); }
             else { core.setFailed('No open PRs'); }
+
+      # Jev reads README/AGENTS context from its workdir; without a
+      # checkout this job's workspace is empty and that context is
+      # silently blank (Codex review finding on PR #42).
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Tag PR
         id: jev
