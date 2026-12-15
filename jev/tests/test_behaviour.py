@@ -23,6 +23,7 @@ from core.decide import (
     plan_labels,
 )
 from core.questions import (
+    QUESTIONS,
     STATE_BUDGET,
     build_questions,
     build_security_state,
@@ -1625,7 +1626,7 @@ def gates_escalation_tests():
             raise JevError("Jev HTTP 503")
         return {"answers": {}}
 
-    out = call_jev("s", "k", _once=flaky, _sleep=lambda s: None)
+    out = call_jev("s", "k", QUESTIONS, _once=flaky, _sleep=lambda s: None)
     check(
         "retry succeeds on the third attempt",
         out == {"answers": {}} and calls["n"] == 3,
@@ -1637,19 +1638,19 @@ def gates_escalation_tests():
         raise JevError("Jev HTTP 500")
 
     try:
-        call_jev("s", "k", _once=always_fail, _sleep=lambda s: None)
+        call_jev("s", "k", QUESTIONS, _once=always_fail, _sleep=lambda s: None)
         raised = False
     except JevError:
         raised = True
     check("retry exhausts at 3 attempts then raises", raised and calls["n"] == 3)
     sleeps = []
     try:
-        call_jev("s", "k", _once=always_fail, _sleep=sleeps.append)
+        call_jev("s", "k", QUESTIONS, _once=always_fail, _sleep=sleeps.append)
     except JevError:
         pass
     check("retry backs off between attempts", sleeps == [2.0, 4.0])
     try:
-        call_jev("s", "", _once=always_fail, _sleep=lambda s: None)
+        call_jev("s", "", QUESTIONS, _once=always_fail, _sleep=lambda s: None)
         raised = False
     except JevError:
         raised = True

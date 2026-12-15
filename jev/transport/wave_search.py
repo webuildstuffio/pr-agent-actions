@@ -7,7 +7,9 @@ authors.
 Python 3 standard library only."""
 
 import urllib.parse
-from datetime import datetime, timedelta
+from datetime import timedelta
+
+from timeparse import parse_ts
 
 from core.decide import pick_wave_leader
 from output.sticky import find_marker, standalone_delivered
@@ -31,11 +33,8 @@ def find_wave_leader(gh, bundle, mention_login=None):
     title = bundle.get("pr_title") or ""
     if not title or not bundle.get("pr_created_at"):
         return None
-    try:
-        self_time = datetime.fromisoformat(
-            bundle["pr_created_at"].replace("Z", "+00:00")
-        )
-    except ValueError:
+    self_time = parse_ts(bundle["pr_created_at"])
+    if self_time is None:
         return None
     since = (self_time - timedelta(hours=24)).date().isoformat()
     q = urllib.parse.quote(
@@ -49,11 +48,8 @@ def find_wave_leader(gh, bundle, mention_login=None):
     cutoff = self_time - timedelta(hours=24)
     fresh = []
     for item in items:
-        try:
-            t = datetime.fromisoformat(
-                (item.get("created_at") or "").replace("Z", "+00:00")
-            )
-        except ValueError:
+        t = parse_ts(item.get("created_at"))
+        if t is None:
             continue
         if t >= cutoff:
             fresh.append(item)
