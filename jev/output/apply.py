@@ -272,14 +272,6 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     # Set-or-clear: a rerun whose current decision lacks the value
     # must not leave the previous run's value in the marker, or the
     # recorded (effort_p, effort_margin) pair mixes two decisions.
-    if isinstance(d.get("effort_p"), (int, float)):
-        state["effort_p"] = round(float(d["effort_p"]), 3)
-    else:
-        state.pop("effort_p", None)
-    if isinstance(d.get("effort_margin"), (int, float)):
-        state["effort_margin"] = round(float(d["effort_margin"]), 3)
-    else:
-        state.pop("effort_margin", None)
     # v2.4.1 additive marker fields: the owner-decision,
     # owner-mustdo and perf-risk winner probabilities, persisted
     # for the same reason as the effort pair above. The 0.90
@@ -290,7 +282,13 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     # Same set-or-clear contract; the bars and every behaviour
     # they drive are unchanged, and the fields live only in the
     # hidden marker, never in the rendered sticky.
-    for key in ("p_owner_decision", "p_owner_mustdo", "p_perf_risk"):
+    for key in (
+        "effort_p",
+        "effort_margin",
+        "p_owner_decision",
+        "p_owner_mustdo",
+        "p_perf_risk",
+    ):
         if isinstance(d.get(key), (int, float)):
             state[key] = round(float(d[key]), 3)
         else:

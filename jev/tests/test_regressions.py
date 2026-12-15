@@ -15,15 +15,11 @@ One file, three suites, each guarding a named contract:
 Run: python3 jev/tests/test_regressions.py, exits non-zero on
 any FAIL."""
 
-import os as _os
-import sys as _sys
-
-_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-
 import json
-import os as _os
+import os
 import sys
-import sys as _sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.decide import (
     decide,
