@@ -203,27 +203,34 @@ INFRA_BASENAMES = {
 SENSITIVE_STEMS = {"credentials", "credential"}
 SENSITIVE_BASENAMES = {"id_rsa", "id_ed25519", "id_dsa", "id_ecdsa"}
 SENSITIVE_EXTS = {".pem", ".key", ".p12", ".pfx"}
-DEP_MANIFESTS = {
-    "package.json",
+LOCK_BASENAMES = {
     "bun.lock",
     "bun.lockb",
-    "cargo.toml",
     "cargo.lock",
-    "go.mod",
     "go.sum",
-    "requirements.txt",
-    "pyproject.toml",
-    "pipfile",
-    "gemfile",
     "gemfile.lock",
-    "composer.json",
     "composer.lock",
-    "pom.xml",
-    "build.gradle",
     "yarn.lock",
     "pnpm-lock.yaml",
     "package-lock.json",
     "uv.lock",
+    "poetry.lock",
+}
+# Dependency manifests: the lockfiles above (except poetry.lock,
+# which file_kind treats as a lockfile but which has never been a
+# dep-manifest trigger) plus the manifest files themselves. One
+# lockfile list, so the two sets cannot drift apart.
+DEP_MANIFESTS = (LOCK_BASENAMES - {"poetry.lock"}) | {
+    "package.json",
+    "cargo.toml",
+    "go.mod",
+    "requirements.txt",
+    "pyproject.toml",
+    "pipfile",
+    "gemfile",
+    "composer.json",
+    "pom.xml",
+    "build.gradle",
 }
 
 
@@ -347,19 +354,6 @@ CONFIG_EXTS = {
     ".properties",
     ".xml",
     ".csv",
-}
-LOCK_BASENAMES = {
-    "bun.lock",
-    "bun.lockb",
-    "cargo.lock",
-    "go.sum",
-    "gemfile.lock",
-    "composer.lock",
-    "yarn.lock",
-    "pnpm-lock.yaml",
-    "package-lock.json",
-    "uv.lock",
-    "poetry.lock",
 }
 
 
