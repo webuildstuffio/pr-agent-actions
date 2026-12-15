@@ -86,6 +86,30 @@ def top_choice(answer):
     return winner, 0.0
 
 
+def _answer(answers, key):
+    """The answer dict for key, or None when absent or not a dict."""
+    a = answers.get(key)
+    return a if isinstance(a, dict) else None
+
+
+def _noul(answers, key):
+    """The answer's noul probability, or None when unanswered."""
+    a = _answer(answers, key)
+    return a.get("noul") if a is not None else None
+
+
+def _noul_p(answers, key):
+    """The answer's noul as a float, or None when absent or non-numeric."""
+    v = _noul(answers, key)
+    return float(v) if isinstance(v, (int, float)) else None
+
+
+def _score(answers, key):
+    """The answer's raw score, or None when unanswered."""
+    a = _answer(answers, key)
+    return a.get("score") if a is not None else None
+
+
 def clamp_priority(raw_idx, tier, l1, band):
     """Apply tier caps/floors. Index: 0=P0 (highest) .. 4=P4."""
     idx = raw_idx
@@ -140,19 +164,14 @@ def decide(bundle, l1, jev, prior=None):
         if not (same_issue and "type:security" in self_applied("issue_applied")):
             human_sec = True
     d["human_security_label"] = human_sec
-    p_sec = None
-    if isinstance(answers.get("security_related"), dict):
-        p_sec = answers["security_related"].get("noul")
+    p_sec = _noul(answers, "security_related")
     d["p_security_jev"] = p_sec
     blast = None
-    if isinstance(answers.get("blast_radius"), dict):
-        s = answers["blast_radius"].get("score")
-        if isinstance(s, (int, float)):
-            blast = round(float(s)) + 1  # levels 0-4 -> radius 1-5
+    s = _score(answers, "blast_radius")
+    if isinstance(s, (int, float)):
+        blast = round(float(s)) + 1  # levels 0-4 -> radius 1-5
     d["blast_radius"] = blast
-    secrets_txt = None
-    if isinstance(answers.get("secrets_in_text"), dict):
-        secrets_txt = answers["secrets_in_text"].get("noul")
+    secrets_txt = _noul(answers, "secrets_in_text")
     d["p_secrets_in_text"] = secrets_txt
     l1_hard = bool(l1.get("hard"))
     d["layer1_hard"] = l1_hard
@@ -332,8 +351,8 @@ def decide(bundle, l1, jev, prior=None):
     d["effort_margin"] = eff_probs[0] - eff_probs[1] if len(eff_probs) > 1 else None
 
     # --- owner labels (high threshold only)
-    od = (answers.get("owner_decision") or {}).get("noul")
-    om = (answers.get("owner_mustdo") or {}).get("noul")
+    od = _noul(answers, "owner_decision")
+    om = _noul(answers, "owner_mustdo")
     # v2.4.1: normalized to float-or-None here (the perf_risk
     # pattern below) so apply_decision can persist both in the
     # marker; an unanswered or non-numeric answer records None,
@@ -348,15 +367,12 @@ def decide(bundle, l1, jev, prior=None):
         d["owner_labels"].append("owner-mustdo")
 
     # --- record-only signals (pilot: never acted on)
-    cw = answers.get("codex_worth") or {}
-    d["codex_worth_score"] = cw.get("score") if isinstance(cw, dict) else None
-    lr = answers.get("low_risk") or {}
-    d["p_low_risk"] = lr.get("noul") if isinstance(lr, dict) else None
+    d["codex_worth_score"] = _score(answers, "codex_worth")
+    d["p_low_risk"] = _noul(answers, "low_risk")
 
     # --- Risk to ship inputs (v2.3.0): breakage_risk is a raw
     # score 0-4 (NOT blast-style +1); changes_behavior is a noul.
-    br = answers.get("breakage_risk") or {}
-    br_score = br.get("score") if isinstance(br, dict) else None
+    br_score = _score(answers, "breakage_risk")
     if isinstance(br_score, str):
         try:
             br_score = float(br_score)
@@ -367,14 +383,10 @@ def decide(bundle, l1, jev, prior=None):
         if isinstance(br_score, (int, float)) and 0 <= float(br_score) <= 4
         else None
     )
-    cb = answers.get("changes_behavior") or {}
-    cb_p = cb.get("noul") if isinstance(cb, dict) else None
-    d["p_changes_behavior"] = float(cb_p) if isinstance(cb_p, (int, float)) else None
+    d["p_changes_behavior"] = _noul_p(answers, "changes_behavior")
     # --- test gap (v2.3.0): Layer 1 fact + the middle-case noul.
     d["test_gap"] = test_gap(bundle)
-    tc = answers.get("tests_cover_change") or {}
-    tc_p = tc.get("noul") if isinstance(tc, dict) else None
-    d["p_tests_cover_change"] = float(tc_p) if isinstance(tc_p, (int, float)) else None
+    d["p_tests_cover_change"] = _noul_p(answers, "tests_cover_change")
     # v2.4.0 (recheck v5, the weakest v2.3.0 line: 30/51 firings
     # correct): the flag consults Jev's own changes_behavior
     # answer. When the model itself says the PR probably does NOT
@@ -430,7 +442,7 @@ def decide(bundle, l1, jev, prior=None):
 
     # --- performance risk: high P flags the sticky comment and
     # adds the performance theme as a candidate on the issue.
-    pr_perf = (answers.get("perf_risk") or {}).get("noul")
+    pr_perf = _noul(answers, "perf_risk")
     d["p_perf_risk"] = pr_perf if isinstance(pr_perf, (int, float)) else None
     d["perf_flag"] = bool(
         d["p_perf_risk"] is not None and d["p_perf_risk"] >= PERF_FLAG_MIN
@@ -438,7 +450,7 @@ def decide(bundle, l1, jev, prior=None):
     d["issue_extra_labels"] = ["performance"] if d["perf_flag"] else []
 
     # --- linked-issue readiness: low P flags the comment + record.
-    p_ready = (answers.get("issue_ready") or {}).get("noul")
+    p_ready = _noul(answers, "issue_ready")
     d["p_issue_ready"] = p_ready if isinstance(p_ready, (int, float)) else None
     d["issue_ready_low"] = bool(
         bundle.get("issue")
