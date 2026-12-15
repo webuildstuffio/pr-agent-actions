@@ -13,7 +13,6 @@ import time
 import urllib.error
 import urllib.request
 
-from core.questions import QUESTIONS
 
 JEV_URL = "https://openrouter.ai/api/alpha/decisions"
 JEV_MODEL = os.environ.get("JEV_MODEL", "typesafe/jev-1.14")
@@ -31,7 +30,7 @@ JEV_BACKOFF = 2.0  # base seconds; doubles per retry
 def _call_jev_once(state, api_key, questions, timeout):
     """A single Decisions API attempt. Raises JevError on any
     HTTP, network, or malformed-response failure."""
-    payload = {"model": JEV_MODEL, "state": state, "questions": questions or QUESTIONS}
+    payload = {"model": JEV_MODEL, "state": state, "questions": questions}
     req = urllib.request.Request(
         JEV_URL,
         data=json.dumps(payload).encode("utf-8"),
@@ -52,7 +51,7 @@ def _call_jev_once(state, api_key, questions, timeout):
         raise JevError(f"Jev call failed: {exc}")
     if not isinstance(data.get("answers"), dict):
         raise JevError("Jev response has no answers object")
-    validate_answers(data["answers"], questions or QUESTIONS)
+    validate_answers(data["answers"], questions)
     return data
 
 
@@ -113,7 +112,7 @@ def validate_answers(answers, questions):
 def call_jev(
     state,
     api_key,
-    questions=None,
+    questions,
     attempts=JEV_ATTEMPTS,
     timeout=JEV_TIMEOUT,
     _sleep=None,

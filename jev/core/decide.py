@@ -10,6 +10,8 @@ import re
 from datetime import datetime, timezone
 
 # Re-exports: run.py and the tests import these from here.
+from timeparse import parse_ts
+
 from core.rules import (
     DEP_MANIFESTS,
     LOCK_BASENAMES,
@@ -894,18 +896,6 @@ def wave_key(title, paths):
     return (normalize_title(title), tuple(sorted(paths or [])))
 
 
-def _parse_ts(text):
-    """Parse an ISO timestamp to aware UTC, or None."""
-    if not text:
-        return None
-    try:
-        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).astimezone(
-            timezone.utc
-        )
-    except ValueError:
-        return None
-
-
 def pick_wave_leader(candidates, self_ref, title, paths, created_at, window_hours=24):
     """The earliest already-posted wave sibling, or None.
 
@@ -919,7 +909,7 @@ def pick_wave_leader(candidates, self_ref, title, paths, created_at, window_hour
     posted its standalone Codex comment: a sibling that never
     escalated is not a leader, this PR is."""
     key = wave_key(title, paths)
-    self_time = _parse_ts(created_at)
+    self_time = parse_ts(created_at)
     if self_time is None:
         return None
     best = None
@@ -929,7 +919,7 @@ def pick_wave_leader(candidates, self_ref, title, paths, created_at, window_hour
             continue
         if wave_key(c.get("title"), c.get("paths")) != key:
             continue
-        t = _parse_ts(c.get("created_at"))
+        t = parse_ts(c.get("created_at"))
         if t is None:
             continue
         delta = (self_time - t).total_seconds()
