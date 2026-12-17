@@ -1,4 +1,4 @@
-# Qodo AI Code Suggestions v3.9.7
+# Qodo AI Code Suggestions v3.9.8
 # Inline code suggestions only — the highest-value, lowest-noise output.
 # All config lives in webuildstuffio/pr-agent-settings/.pr_agent.toml (global)
 # and per-repo .pr_agent.toml (overrides). This workflow is intentionally minimal.
@@ -30,6 +30,22 @@
 # /review and /describe available via manual /command in PR comments.
 #
 # CHANGELOG:
+# v3.9.8: (Dec 17 2026) Manual workflow_dispatch runs now
+#          actually reach pr-agent. The upstream action
+#          runner (v0.48.0) dispatches only on pull_request,
+#          pull_request_review, issue_comment and
+#          workflow_run events; it has no workflow_dispatch
+#          handler, so the Docker step read the dispatch
+#          payload, found no pull_request and exited having
+#          done nothing with the TARGET_PR the setup step
+#          exported (Codex P2 on pr-agent-actions#42).
+#          GITHUB_EVENT_NAME cannot be overridden from a
+#          workflow (GitHub ignores the assignment), so on
+#          dispatch runs the suggest job now invokes the
+#          same pinned image through the pr-agent CLI with
+#          the selected PR URL; the action step is unchanged
+#          for every other event. Qodo side otherwise
+#          unchanged; jev and qodo-config pins unchanged.
 # v3.9.7: (Dec 4 2026) Jev repinned to jev-tag v2.4.1 /
 #          jev-action v1.3.1 in pr-agent-actions (built in
 #          pr-agent-settings#69, merged 477a056d; ported
@@ -408,6 +424,7 @@ jobs:
             });
 
       - name: Run Qodo /improve
+        if: github.event_name != 'workflow_dispatch'
         uses: docker://pragent/pr-agent@sha256:80edef71baa3df28c129d858d4b53784abfc14704c235efb32b6c461d5399a6d # v0.48.0-github_action
         env:
           OPENROUTER__KEY: ${{ secrets.QODO_OPENROUTER_API_KEY }}
@@ -425,6 +442,63 @@ jobs:
           github_action_config.auto_improve: "true"
           github_action_config.auto_review: "false"
           github_action_config.auto_describe: "false"
+
+      # Manual dispatch only (v3.9.8): the action runner has
+      # no workflow_dispatch handler, so dispatch runs invoke
+      # the same pinned image through the pr-agent CLI with
+      # the selected PR URL instead. The env block mirrors
+      # the action step above; values arrive via step env and
+      # are handed to docker by name only, never interpolated
+      # into the script. GITHUB__USER_TOKEN is the dynaconf
+      # spelling of the GITHUB.USER_TOKEN setting the action
+      # runner sets from GITHUB_TOKEN. The global config file
+      # is passed as a CLI flag because the CLI resets
+      # CONFIG.EXTRA_CONFIG_URL from its arguments, which
+      # would otherwise discard the env value.
+      - name: Run Qodo /improve (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          OPENROUTER__KEY: ${{ secrets.QODO_OPENROUTER_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB__USER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          config.global_settings_repo: "pr-agent-settings"
+          config.extra_config_url: "/github/workspace/.pr_agent.global.toml"
+          config.model: >-
+            ${{ vars.QODO_MODEL || 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free' }}
+          config.fallback_models: >-
+            ["${{ vars.QODO_FALLBACK_1 || 'openrouter/google/gemma-4-31b-it:free' }}", "${{ vars.QODO_FALLBACK_2 || 'openrouter/google/gemma-4-26b-a4b-it:free' }}", "${{ vars.QODO_FALLBACK_3 || 'openrouter/free' }}"]
+          config.num_retries: "1"
+          config.retry_same_model_on_timeout: "false"
+          config.ai_timeout: "180"
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "131072"
+          github_action_config.auto_improve: "true"
+          github_action_config.auto_review: "false"
+          github_action_config.auto_describe: "false"
+        run: |
+          pr_url="https://github.com/${GITHUB_REPOSITORY}/pull/${TARGET_PR}"
+          docker run --rm \
+            --entrypoint python \
+            -v "${GITHUB_WORKSPACE}:/github/workspace" \
+            -w /github/workspace \
+            -e OPENROUTER__KEY \
+            -e GITHUB_TOKEN \
+            -e GITHUB__USER_TOKEN \
+            -e config.global_settings_repo \
+            -e config.extra_config_url \
+            -e config.model \
+            -e config.fallback_models \
+            -e config.num_retries \
+            -e config.retry_same_model_on_timeout \
+            -e config.ai_timeout \
+            -e CONFIG__CUSTOM_MODEL_MAX_TOKENS \
+            -e github_action_config.auto_improve \
+            -e github_action_config.auto_review \
+            -e github_action_config.auto_describe \
+            docker.io/pragent/pr-agent@sha256:80edef71baa3df28c129d858d4b53784abfc14704c235efb32b6c461d5399a6d \
+            -m pr_agent.cli \
+            --pr_url="${pr_url}" \
+            --extra_config_url=/github/workspace/.pr_agent.global.toml \
+            improve
   # Jev tagging (jev-tag v2.6.1 / jev-action v1.5.1): Layer 1
   # rules + one Jev Decisions API request label the PR and its
   # linked issue, and request a Codex security review when the
