@@ -42,6 +42,7 @@ from transport.api import (
     GhError,
     JevError,
     call_jev,
+    classify_jev_error,
 )
 from transport.fetch import parse_linked_issue
 
@@ -1261,7 +1262,7 @@ def codex_mention_tests():
     _c = Checker()
     check = _c.check
 
-    check("version is 2.7.0", VERSION == "2.7.0")
+    check("version is 2.7.1", VERSION == "2.7.1")
     auth_hit = {
         "kind": "path",
         "match": "src/auth/login.ts",
@@ -2500,6 +2501,146 @@ def routing_tests():
     return _c.finish("V27-TEST")
 
 
+def error_class_tests():
+    """v2.7.1: the abstention error class (key-missing versus
+    model-unavailable) reaches the marker and, for key-missing
+    only, the sticky wording. Instrumentation only."""
+    _c = Checker()
+    check = _c.check
+    plain = make_plain()
+    state0 = {
+        "pr_applied": [],
+        "issue_applied": [],
+        "issue_number": None,
+        "codex_posted": False,
+        "codex_standalone_posted": False,
+        "codex_general_posted": False,
+        "runs": 0,
+    }
+
+    def marker_state(body):
+        _, st = find_marker(
+            [{"user": {"login": "github-actions[bot]"}, "body": body}]
+        )
+        return st
+
+    # --- the classifier: only the key error is key-missing
+    check(
+        "classifier: key error is key-missing",
+        classify_jev_error(JevError("OPENROUTER_API_KEY is not set"))
+        == "key-missing",
+    )
+    check(
+        "classifier: provider failure is model-unavailable",
+        classify_jev_error(JevError("Jev HTTP 503")) == "model-unavailable"
+        and classify_jev_error(JevError("Jev call failed: boom"))
+        == "model-unavailable",
+    )
+    check("classifier: no error is no class", classify_jev_error(None) is None)
+    try:
+        call_jev("state", None, {})
+        raised = None
+    except JevError as exc:
+        raised = classify_jev_error(exc)
+    check("call_jev with no key raises the key-missing class", raised == "key-missing")
+
+    # --- decide carries the class on abstentions only
+    d_key = decide(
+        base_bundle(), plain, None, jev_error_class="key-missing"
+    )
+    check(
+        "key-missing abstention: decide carries key-missing",
+        d_key["abstained"] is True and d_key["jev_error_class"] == "key-missing",
+    )
+    d_prov = decide(
+        base_bundle(), plain, None, jev_error_class="model-unavailable"
+    )
+    check(
+        "provider abstention: decide carries model-unavailable",
+        d_prov["jev_error_class"] == "model-unavailable",
+    )
+    d_default = decide(base_bundle(), plain, None)
+    check(
+        "unclassified abstention defaults to model-unavailable",
+        d_default["jev_error_class"] == "model-unavailable",
+    )
+    d_ok = decide(base_bundle(), plain, base_answers())
+    check(
+        "healthy run: decide carries no error class",
+        d_ok["jev_error_class"] is None,
+    )
+
+    # --- sticky wording: key-missing says so on both lines
+    body_key = marker_body(state0, d_key, [], [], False)
+    check(
+        "key-missing verdict line names the missing key",
+        "⚪ **Jev: no verdict · OpenRouter key is not set for this repo**"
+        in body_key
+        and "model unavailable" not in body_key,
+    )
+    check(
+        "key-missing warning line names the missing key",
+        "**OpenRouter key is not set:**" in body_key
+        and "the OpenRouter key is not set for this repo" in body_key
+        and "Model unavailable" not in body_key,
+    )
+    body_prov = marker_body(state0, d_prov, [], [], False)
+    body_default = marker_body(state0, d_default, [], [], False)
+    check(
+        "provider abstention keeps the old wording byte-identical",
+        body_prov == body_default
+        and "⚪ **Jev: no verdict · model unavailable**" in body_prov
+        and "**Model unavailable:** Jev did not answer after retries" in body_prov,
+    )
+
+    # --- apply persists the class in the marker, set-or-clear
+    abundle = {"repo": "o/r", "pr_number": 7, "pr_labels": [], "issue": None}
+    gh = FakeGh2(comments=[])
+    apply_decision(gh, abundle, dict(d_key))
+    st = marker_state(gh.comment_posts[-1]["body"])
+    check(
+        "marker carries jev_error_class key-missing",
+        st.get("jev_error_class") == "key-missing",
+    )
+    gh = FakeGh2(comments=[])
+    apply_decision(gh, abundle, dict(d_prov))
+    st = marker_state(gh.comment_posts[-1]["body"])
+    check(
+        "marker carries jev_error_class model-unavailable",
+        st.get("jev_error_class") == "model-unavailable",
+    )
+    gh = FakeGh2(comments=[])
+    apply_decision(gh, abundle, dict(d_ok))
+    posted = [p.get("body") or "" for p in gh.comment_posts]
+    check(
+        "healthy run marker has no jev_error_class key",
+        all("jev_error_class" not in marker_state(b) for b in posted if b),
+    )
+
+    # --- rerun set-or-clear: a healthy decision clears the stale
+    # class a key-missing abstention left in the marker
+    class PatchGh(FakeGh2):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self.patches = []
+
+        def call(self, method, path, body=None, ok_missing=False):
+            if method == "PATCH":
+                self.patches.append(body)
+                return {}
+            return super().call(method, path, body, ok_missing)
+
+    prior = dict(state0, runs=1, jev_error_class="key-missing")
+    gh_r = PatchGh(comments=[marker_comment(prior)])
+    apply_decision(gh_r, abundle, dict(d_ok))
+    st_r = marker_state(gh_r.patches[0]["body"])
+    check(
+        "rerun healthy decision clears stale jev_error_class",
+        "jev_error_class" not in st_r,
+    )
+    return _c.finish("V271-TEST")
+
+
 if __name__ == "__main__":
     # Run EVERY suite and aggregate: the old `or` chain silently
     # skipped later suites whenever an early one failed (plan
@@ -2511,5 +2652,6 @@ if __name__ == "__main__":
         codex_mention_tests(),
         gates_escalation_tests(),
         routing_tests(),
+        error_class_tests(),
     ]
     sys.exit(1 if any(results) else 0)

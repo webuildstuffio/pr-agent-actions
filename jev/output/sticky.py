@@ -44,7 +44,12 @@ def marker_body(
     band = d.get("security_band") or "unknown"
     lines = []
     if d.get("abstained"):
-        lines.append("⚪ **Jev: no verdict · model unavailable**")
+        if d.get("jev_error_class") == "key-missing":
+            lines.append(
+                "⚪ **Jev: no verdict · OpenRouter key is not set for this repo**"
+            )
+        else:
+            lines.append("⚪ **Jev: no verdict · model unavailable**")
     elif d.get("ship_tier"):
         lvl = d.get("review_level_name") or ""
         # v2.4.0 verdict-line coherence (recheck v4/v5 finding):
@@ -153,12 +158,22 @@ def marker_body(
             + ": escalation posted there, not repeated here"
         )
     if d.get("abstained"):
-        lines.append(
-            "⚠️ **Model unavailable:** Jev did not answer "
-            "after retries, so this run abstained. Labels "
-            "are incomplete: only deterministic Layer 1 "
-            "stamps were applied, if any."
-        )
+        if d.get("jev_error_class") == "key-missing":
+            lines.append(
+                "⚠️ **OpenRouter key is not set:** the "
+                "OpenRouter key is not set for this repo, "
+                "so Jev could not run and this run "
+                "abstained. Labels are incomplete: only "
+                "deterministic Layer 1 stamps were "
+                "applied, if any."
+            )
+        else:
+            lines.append(
+                "⚠️ **Model unavailable:** Jev did not answer "
+                "after retries, so this run abstained. Labels "
+                "are incomplete: only deterministic Layer 1 "
+                "stamps were applied, if any."
+            )
     # Risk line: printed whenever the new answers exist.
     if d.get("breakage_risk") is not None or d.get("p_changes_behavior") is not None:
         risk = f"⚠️ Risk to ship: breakage {d.get('breakage_risk')}/4"

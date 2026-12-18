@@ -22,6 +22,24 @@ class JevError(Exception):
     pass
 
 
+KEY_MISSING_MESSAGE = "OPENROUTER_API_KEY is not set"
+
+
+def classify_jev_error(error):
+    """The terminal-error class for a failed Jev call (v2.7.1).
+
+    "key-missing" is the one class the code already distinguishes
+    exactly: the API key was not set or empty, raised before any
+    request is attempted. Every other terminal JevError is a
+    provider or transport failure after retries and classifies
+    as "model-unavailable". None when there is no error."""
+    if error is None:
+        return None
+    if KEY_MISSING_MESSAGE in str(error):
+        return "key-missing"
+    return "model-unavailable"
+
+
 JEV_ATTEMPTS = 3  # total attempts per call (v2.2.0 retry)
 JEV_TIMEOUT = 20  # seconds per attempt (was: one 90s try)
 JEV_BACKOFF = 2.0  # base seconds; doubles per retry
@@ -127,7 +145,7 @@ def call_jev(
     naive 90s retries. Raises JevError after the last attempt; the
     caller then ABSTAINS (see decide())."""
     if not api_key:
-        raise JevError("OPENROUTER_API_KEY is not set")
+        raise JevError(KEY_MISSING_MESSAGE)
     sleep = _sleep if _sleep is not None else time.sleep
     once = _once if _once is not None else _call_jev_once
     last = None

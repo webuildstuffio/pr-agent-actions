@@ -42,6 +42,7 @@ from transport.api import (
     GhError,
     JevError,
     call_jev,
+    classify_jev_error,
 )
 from transport.wave_search import find_wave_leader
 
@@ -96,6 +97,7 @@ def run(repo, pr_number, mode, workdir):
     record["files_count"] = len(bundle["files"])
     record["files_truncated"] = bool(bundle.get("files_truncated"))
     jev = None
+    jev_error_class = None
     try:
         jev = call_jev(
             state,
@@ -104,6 +106,11 @@ def run(repo, pr_number, mode, workdir):
         )
     except JevError as exc:
         record["jev_error"] = str(exc)
+        # v2.7.1: classify the terminal error so decide() can
+        # carry it into the marker and the sticky. Instrumentation
+        # only: the abstention itself is unchanged.
+        jev_error_class = classify_jev_error(exc)
+        record["jev_error_class"] = jev_error_class
         warn(str(exc))
     # v2.2.0 dedicated security call: the security questions are
     # re-asked on a snippet-enriched state, and ITS answers govern
@@ -144,7 +151,7 @@ def run(repo, pr_number, mode, workdir):
             comments = False
             record["comments_error"] = str(exc)
             warn(f"comments fetch failed: {exc}")
-    d = decide(bundle, l1, jev, prior=prior)
+    d = decide(bundle, l1, jev, prior=prior, jev_error_class=jev_error_class)
     # v2.3.0 wave dedupe (G8): suppress the standalone post when
     # an earlier same-title, same-file-set PR in another repo
     # already posted within ~24h. Labels and the stamp are
