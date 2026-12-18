@@ -1133,6 +1133,68 @@ def marker_persistence_tests():
         ),
     )
 
+    # --- v2.7.1: jev_error_class persists set-or-clear, and the
+    # provider-failure sticky stays byte-identical to the legacy
+    # (no-class) abstention rendering
+    gh_k = FakeGh2()
+    apply_decision(
+        gh_k,
+        mk_bundle(),
+        base_d(abstained=True, jev_error_class="key-missing"),
+    )
+    body_k = gh_k.comment_posts[0]["body"]
+    check(
+        "marker carries jev_error_class key-missing (v2.7.1)",
+        parse_marker(body_k)["jev_error_class"] == "key-missing",
+    )
+    check(
+        "key-missing sticky names the missing key on both lines",
+        "OpenRouter key is not set for this repo" in visible(body_k)
+        and "**OpenRouter key is not set:**" in visible(body_k)
+        and "model unavailable" not in visible(body_k)
+        and "Model unavailable" not in visible(body_k),
+    )
+    gh_p = FakeGh2()
+    apply_decision(
+        gh_p,
+        mk_bundle(),
+        base_d(abstained=True, jev_error_class="model-unavailable"),
+    )
+    body_p = gh_p.comment_posts[0]["body"]
+    check(
+        "marker carries jev_error_class model-unavailable (v2.7.1)",
+        parse_marker(body_p)["jev_error_class"] == "model-unavailable",
+    )
+    gh_l = FakeGh2()
+    apply_decision(gh_l, mk_bundle(), base_d(abstained=True))
+    body_l = gh_l.comment_posts[0]["body"]
+    check(
+        "provider sticky byte-identical to legacy abstention sticky",
+        visible(body_p) == visible(body_l),
+    )
+    check(
+        "legacy abstention marker has no jev_error_class key",
+        "jev_error_class" not in parse_marker(body_l),
+    )
+    prior_err = dict(prior, jev_error_class="key-missing")
+    gh_c = PatchGh(comments=[marker_comment(prior_err)])
+    apply_decision(gh_c, mk_bundle(), base_d())
+    check(
+        "rerun clears stale jev_error_class (v2.7.1)",
+        "jev_error_class" not in parse_marker(gh_c.patches[0]["body"]),
+    )
+    legacy2 = {
+        "pr_applied": [],
+        "issue_applied": [],
+        "codex_posted": False,
+        "runs": 5,
+    }
+    _, parsed2 = find_marker([marker_comment(legacy2)])
+    check(
+        "legacy marker without jev_error_class still parses (v2.7.1)",
+        parsed2["runs"] == 5 and "jev_error_class" not in parsed2,
+    )
+
     print("REGRESSION marker-persistence " + ("OK" if ok else "FAILED"))
     return 0 if ok else 1
 

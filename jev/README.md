@@ -563,6 +563,21 @@ since v1.0.0.
   that gates enforcement (epic 26). Adopters have nothing to
   do beyond the pin bump; per repo, the owner turns Codex
   auto-review off only after the v2.7.0 pin is live there.
+- v2.7.1 (2026-12-17): instrumentation only, no behaviour
+  change. The sticky marker gains a set-or-clear
+  `jev_error_class` field on abstentions: "key-missing" when
+  the terminal error is the OpenRouter key not set for the
+  repo, "model-unavailable" for provider or transport
+  failures after retries. For the key-missing class only,
+  the sticky verdict line and degraded warning say the
+  OpenRouter key is not set for this repo instead of "model
+  unavailable". Healthy runs carry no field, and every other
+  sticky stays byte-identical. Motivated by the 2026-12-14
+  org secret truncation: 19 wired repos lost key access,
+  Jev abstained with the key error in the workflow log, but
+  the marker carried no error field, so the weekly audit
+  read the abstentions as model unavailable and the incident
+  ran 3 days undetected.
 
 ## Operating notes
 

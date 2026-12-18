@@ -36,7 +36,7 @@ SEC_MID = 0.40  # P(security) mid band
 
 # Step version (the marker schema stays jev-tag:v1).
 # History: jev/README.md, Version history.
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 
 CLAUDE_ESCALATION_MODE = "record-only"
 CLAUDE_ESCALATION_COMMENT = (
@@ -127,12 +127,19 @@ def clamp_priority(raw_idx, tier, l1, band):
     return min(max(idx, 0), 4)
 
 
-def decide(bundle, l1, jev, prior=None):
+def decide(bundle, l1, jev, prior=None, jev_error_class=None):
     """Combine Layer 1 + Jev answers into a label decision record.
 
     `prior` is the step's own persisted marker state (apply mode): a
     type:security label the step itself applied earlier is in it, and
-    must not be mistaken for a human security floor on re-runs."""
+    must not be mistaken for a human security floor on re-runs.
+
+    `jev_error_class` is the classified terminal error from the
+    caller when the model call failed (v2.7.1, instrumentation
+    only): "key-missing" or "model-unavailable". An abstention
+    with no class supplied defaults to "model-unavailable", the
+    pre-v2.7.1 reading of every abstention. A healthy run carries
+    no class. The class changes no decision below."""
     answers = (jev or {}).get("answers") or {}
     tier = bundle["tier"]
     d = {
@@ -146,6 +153,17 @@ def decide(bundle, l1, jev, prior=None):
         "jev_model": (jev or {}).get("model"),
         "answers": answers,
     }
+    # v2.7.1: the abstention's error class, recorded so the marker
+    # and the sticky can tell a missing OpenRouter key apart from
+    # a provider failure. Present only on abstentions.
+    if jev is None:
+        d["jev_error_class"] = (
+            jev_error_class
+            if jev_error_class in ("key-missing", "model-unavailable")
+            else "model-unavailable"
+        )
+    else:
+        d["jev_error_class"] = None
 
     # --- security band
     # A human-applied type:security on the PR or its linked issue is a

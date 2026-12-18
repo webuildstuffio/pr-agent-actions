@@ -1,16 +1,17 @@
-# jev-action v1.6.0 (2026-12-11)
+# jev-action v1.6.1 (2026-12-17)
 #
 # Composite-action packaging of the Jev PR tagging step (jev-tag
-# v2.7.0 logic). Wired repos load this action with `uses:` at a
+# v2.7.1 logic). Wired repos load this action with `uses:` at a
 # full 40-char commit SHA, served to the job's own GITHUB_TOKEN
 # under this repo's organization Actions access level; the
 # full-SHA pin is the integrity mechanism.
 #
-# v1.6.0 carries jev-tag v2.7.0: the routing release. Jev's
-# scores now route each PR (Codex general invocation live,
-# security scan deep route live, Qodo and check-depth routing
-# in shadow), and Decisions answers are validated at the
-# transport boundary. Packaging is unchanged from v1.0.0.
+# v1.6.1 carries jev-tag v2.7.1: an instrumentation-only
+# release. Abstentions now record a jev_error_class in the
+# sticky marker (key-missing versus model-unavailable), and
+# the key-missing sticky says the OpenRouter key is not set
+# for this repo. No behaviour change. Packaging is unchanged
+# from v1.0.0.
 # History: jev/README.md (Version history).
 name: Jev PR tagging
 description: >-
