@@ -330,6 +330,7 @@ def routing_line(routing):
     codex_txt = {
         "security": "Codex **security** (live)",
         "general": "Codex **general** (live)",
+        "worth-skip": "Codex **worth-skip** (live)",
         "none": "Codex none",
     }.get(codex, "Codex none")
     scan = routing.get("security_scan") or "standard"

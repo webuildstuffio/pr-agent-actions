@@ -123,7 +123,7 @@ flowchart TD
     H -->|yes| J{Same-wave PR already posted?}
     J -->|yes| K[Suppress: wave sibling]
     J -->|no| L[Standalone Codex<br/>security trigger]
-    H -->|no| N{General tier?<br/>default, unless trivial<br/>or a gated class}
+    H -->|no| N{General tier?<br/>default, unless trivial,<br/>gated, or worth under 1.0}
     N -->|yes| O[Standalone Codex<br/>general trigger]
     N -->|no| I
     K --> I[Labels + sticky<br/>with the routing line]
@@ -153,7 +153,8 @@ lives in `core/rules.py`.
 |---|---|---|
 | security_related (P) | band high at 0.80, mid at 0.40 | The security band on the sticky; inputs below |
 | Security post rule | (Layer 1 hit, or P at 0.80, or P at 0.40 with blast_radius 4+) and concurrence P at 0.40; or any Layer 1 critical hit | One standalone `@codex security review` comment. Once only: the marker flag plus a comment scan dedupe it, and wave dedupe suppresses it if a same-wave PR already posted |
-| Codex general invocation (v2.7.0, live) | Routing default for non-security PRs, unless the trivial class (below) or a gated class (docs-only, dependabot author). Security post takes precedence: never both | One standalone `@codex review` comment, once only: its own marker flag plus a comment scan, and an existing Codex review already on the PR is never doubled |
+| Codex general invocation (v2.7.0, live) | Routing default for non-security PRs, unless the trivial class (below), a gated class (docs-only, dependabot author), or the worth gate (next row). Security post takes precedence: never both | One standalone `@codex review` comment, once only: its own marker flag plus a comment scan, and an existing Codex review already on the PR is never doubled |
+| Codex worth gate (v2.8.0, live) | codex_worth present and below 1.0, on a PR that would otherwise route general. Security, gated and abstained routes are never worth-gated; a missing codex_worth routes general (missing signals fail toward running) | No Codex post. The routing record shows the new `worth-skip` outcome with the worth value, and the sticky routing line names it. Qodo and the security scan are untouched by the gate |
 | Routing: the trivial class | Every signal present and agreeing low: diff at most 10 lines in at most 2 files, P(changes_behavior) under 0.10, breakage_risk 0, P(low_risk) at 0.90, codex_worth at most 1, effort exactly effort:xs, security band low, no Layer 1 hit, no specialty pick, no perf flag. Any missing signal routes to run | The only skip band in the router: Codex none, Qodo would-skip, checks floor-only, scan would-skip-standard (the last three are shadow records) |
 | Routing: security scan (v2.7.0) | Deep at band mid (0.40) and up, a Layer 1 security hit, or a fired post. Would-skip-standard only inside the trivial class AND zero never-skip file classes (dependency manifests and lockfiles, workflow and action definitions, auth/secrets/env-adjacent paths, install scripts) AND a diff stat that loaded | Deep is a live decision: it routes the repo's deep scan variant where one is wired, and is recorded where none exists yet. Would-skip-standard is shadow: recorded, the standard scan still runs |
 | Routing: Qodo (v2.7.0) | Would-skip only in the trivial class or a gated class | Shadow: recorded in the marker and on the sticky, Qodo still runs. Enforcement waits on the Dec 15 shadow recheck |
@@ -302,6 +303,7 @@ the Dec 15 shadow recheck and recheck v8.
 | Security scan deep | Band mid (0.40) and up, a Layer 1 security hit, or a fired security post | 597 judged | Deep share 51.9% (310/597): the band geometry is broad because half the corpus bands mid or high | 0 of 39 security ground-truth PRs (should-escalate or stamp-warranted) routed below deep, in every version window | Calibrated |
 | Trivial class (Codex none, Qodo would-skip, checks floor-only, scan would-skip) | The full conjunction in the routing table above | 597 judged, subset the corpora can express | At most 4.7%: 28/597 pass even the expressible subset (breakage 0, no behavior change, low band, P(security) at most 0.10), and the full conjunction (size, effort, worth, low-risk, no Layer 1 hit) is narrower | 0 judged-bad outcomes in the 28 (no should-escalate, no warranted stamp, every label set judged correct). Five of the 28 carried a hard test-gap flag Jev itself raised and judges scored wrong; that is Jev's own flag erring, not a reviewer catching something, and the size conditions are what stand between those PRs and the real skip class | Calibrated as an upper bound; the size, effort, worth, and low-risk conditions are starting values the Dec 15 recheck re-judges on real would-skips |
 | Codex general invocation | Default for every non-trivial, non-security, non-gated PR | No judged history: general reviews ran as Codex auto-review and were never scored | The remainder after security and trivial | Precision not measurable on history | Starting band |
+| Codex worth gate (v2.8.0) | General tier only when codex_worth is at least 1.0; below it, worth-skip | 227 general-routed PRs (Dec 15 recheck window), the 30 finding PRs judged one by one | Keeps 150 of 227 posts, cuts 77 (34%) | Exactly 1 judged real catch in the cut set (megahealth #244, deleted regression tests). The rejected lines: 0.5 cuts 22% and misses none; 2.0 cuts 83% but misses 14 real catches. Findings discriminate: 41% of worth at/above 2 PRs had findings vs 8.7% below 2 | Validated starting band (single window; the next recheck re-judges it) |
 | Check depth adds | Perf flag; breakage 3+ or blast 4+ | 597 judged | Extended set 21.3% (127/597) | Proxy only: of the 25 test-gap firings inside the set, 16 were judged correct | Starting band |
 
 #### The 1000-PR backtest (Dec 11, after v2.7.0 shipped)
@@ -376,6 +378,44 @@ What it confirmed, and what it tightened:
   shadow outputs on safety grounds; the Dec 15 recheck
   still owns that call.
 
+#### The worth-gate validation (Dec 21)
+
+The Dec 15 recheck ran, and its verdict on the shadow
+outputs was KEEP SHADOW: the live would-skip class was
+empty in the window, so there was no live skip evidence to
+enforce on. The recheck did produce the dataset the worth
+gate ships on: 227 general-routed PRs with persisted
+codex_worth values and their Codex auto-review outcomes.
+Every PR whose completed review had findings (30) had its
+actual Codex comments read and judged one by one.
+
+- Findings rate by worth: 41% of PRs at worth 2.0 and up
+  had findings (14 of 34 completed reviews), against 8.7%
+  below 2.0 (16 of 184). The signal discriminates; the
+  question was only where the line sits.
+- At the shipped line, 1.0: 77 of 227 general posts cut
+  (34%), exactly 1 judged real catch in the cut set
+  (megahealth #244: the PR deleted the route-core
+  regression tests, a P2 Codex caught). At 0.5: 22% cut,
+  zero real misses. At 2.0: 83% cut, 14 real misses,
+  rejected. The owner picked 1.0 on this table.
+- Caveats, stated in the validation report itself: one
+  3.4-day window, rollout-heavy traffic, and 10 of the 16
+  low-worth finding PRs were upgrade.tools content PRs
+  (worth may undervalue content-accuracy work). The band
+  ships as a validated starting band; the next recheck
+  re-judges it on live worth-skip records.
+- The saving is conditional: on a worth-skip PR Jev posts
+  nothing, but while Codex auto-review is still on in a
+  repo, Codex reviews anyway. The 34% lands per repo only
+  after the owner turns auto-review off there (issue 36).
+- The same recheck found the marker did not record why a
+  general invocation was suppressed by dedupe, forcing
+  comment archaeology. v2.8.0 records it:
+  `codex_suppressed_reason` on the routing record
+  (existing-review, human-mention, already-posted,
+  post-failed, or none).
+
 ### Definitions
 
 - False positive: Jev fired (a label, an escalation, a flag)
@@ -401,9 +441,11 @@ What it confirmed, and what it tightened:
 
 Sources: the recheck v3 to v7 REPORT.md files and the Dec 10
 weekly review-stack audit, in the fleet's recheck archive,
-and the 1000-PR routing backtest of Dec 11
+the 1000-PR routing backtest of Dec 11
 (`~/workspace/jev-backtest-1000-2026-12-11/REPORT.md` in the
-fleet workspace, replay data in its `data/` folder).
+fleet workspace, replay data in its `data/` folder), and
+the codex_worth gate validation of Dec 21
+(`~/workspace/proactivity/jev-codex-worth-validation-2026-12-21/REPORT.md`).
 
 ## How it helps
 
@@ -413,7 +455,7 @@ fleet workspace, replay data in its `data/` folder).
   precision, about 3 of 4 escalations were genuinely
   security-relevant, and 10 of 11 warranted escalations
   fired.
-- Consistency across 44 repos: one schema, one decision
+- Consistency across 45 repos: one schema, one decision
   function, one pin. A fix ships once and rolls out by SHA.
 - Cost stays boring: the Jev job runs inside the existing
   review workflow on the same runner, stdlib-only Python, two
@@ -467,9 +509,14 @@ fleet workspace, replay data in its `data/` folder).
   validation (issue 13) and parser fuzzing (issue 15) shipped
   inside v2.7.0, because the router acts on those scores and
   parses that state. Typed data contracts plus a CI gate
-  (issue 14) are deferred to v2.8.0 with the reason recorded
-  on the issue. The language stays Python by settled
-  decision.
+  (issue 14) are deferred past v2.8.0 (which shipped as the
+  worth gate instead) with the reason recorded on the
+  issue. The language stays Python by settled decision.
+- The worth gate's live effect gets measured at the next
+  recheck: posts actually cut on worth-skip records, and
+  any missed-catch reports on worth-skip PRs, judged the
+  same way the Dec 21 validation judged the finding PRs.
+  The Dec 15 recheck tracker (issue 35) carries the note.
 
 ## Appendix: the code, file by file
 
@@ -563,6 +610,28 @@ since v1.0.0.
   that gates enforcement (epic 26). Adopters have nothing to
   do beyond the pin bump; per repo, the owner turns Codex
   auto-review off only after the v2.7.0 pin is live there.
+- v2.8.0 (2026-12-21): the worth gate. The general Codex
+  invocation now fires only when codex_worth is present and
+  at least 1.0; below the line the routing record shows the
+  new worth-skip outcome and Jev posts nothing, while Qodo
+  and the security scan run exactly as before. Security,
+  gated and abstained routes are never worth-gated, and a
+  missing codex_worth still routes general. Evidence: the
+  Dec 21 validation over the Dec 15 recheck window (227
+  general-routed PRs, finding PRs judged one by one) priced
+  the line at 1.0: 77 posts cut (34%), exactly 1 judged real
+  catch missed, against 0 missed at 0.5 (22% cut) and 14
+  missed at 2.0 (83% cut, rejected). The band ships as a
+  validated starting band, not calibrated; the next recheck
+  re-judges it. Also in this release: the routing record
+  gains `codex_suppressed_reason`, so a suppressed general
+  invocation carries its dedupe reason in the marker (the
+  Dec 15 recheck had to reconstruct it from comments), and
+  a dead datetime re-export left by the transport refactor
+  is removed so ruff is clean again. One behaviour caveat:
+  the saving lands per repo only after the owner turns
+  Codex auto-review off there (issue 36); until then a
+  worth-skip PR is still reviewed by auto-review.
 
 ## Operating notes
 
