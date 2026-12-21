@@ -241,6 +241,24 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
     out["codex_general_standalone_posted"] = bool(general_now and general_ok)
     general_claim = bool(general_now and general_ok)
 
+    # v2.8.0: record WHY a general invocation did not post, so a
+    # recheck reads the reason from the marker instead of doing
+    # comment archaeology (Dec 15 recheck finding). Additive on
+    # the routing record decide() produced; "none" stands when
+    # the invocation posted or the route was not general.
+    if d.get("routing"):
+        suppressed = "none"
+        if d["routing"].get("codex") == "general" and not general_claim:
+            if state["codex_general_posted"]:
+                suppressed = "already-posted"
+            elif general_mentioned:
+                suppressed = "human-mention"
+            elif codex_review_exists:
+                suppressed = "existing-review"
+            elif general_now:
+                suppressed = "post-failed"
+        d["routing"]["codex_suppressed_reason"] = suppressed
+
     state["pr_applied"] = sorted(set(state["pr_applied"]) | set(applied_pr))
     state["issue_applied"] = sorted(set(state["issue_applied"]) | set(applied_issue))
     state["codex_posted"] = bool(state["codex_posted"] or codex_claim)

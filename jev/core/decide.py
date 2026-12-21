@@ -7,7 +7,6 @@ review level, and groups same-wave PRs. No I/O.
 Python 3 standard library only."""
 
 import re
-from datetime import datetime, timezone
 
 # Re-exports: run.py and the tests import these from here.
 from timeparse import parse_ts
@@ -36,7 +35,7 @@ SEC_MID = 0.40  # P(security) mid band
 
 # Step version (the marker schema stays jev-tag:v1).
 # History: jev/README.md, Version history.
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 
 CLAUDE_ESCALATION_MODE = "record-only"
 CLAUDE_ESCALATION_COMMENT = (
@@ -67,6 +66,18 @@ ROUTE_TRIVIAL_MAX_BEHAVIOR_P = 0.10  # P(changes_behavior) below
 ROUTE_TRIVIAL_MIN_LOW_RISK_P = 0.90  # P(low_risk) at/above
 ROUTE_TRIVIAL_MAX_WORTH = 1  # codex_worth score at/below
 ROUTE_TRIVIAL_EFFORT = "effort:xs"  # lowest effort band only
+# Worth gate on the general Codex tier (v2.8.0): the general
+# invocation fires only when codex_worth is present and at/above
+# this line; below it the PR records worth-skip and Jev posts
+# nothing. A MISSING worth still routes to general: a missing
+# signal fails toward running, never toward skipping. Evidence
+# (single-window validation, Dec 15 recheck window, 227
+# general-routed PRs, finding PRs judged one by one): at 1.0 the
+# gate keeps 150 posts, cuts 77 (34%), and misses exactly 1
+# judged real catch; at 0.5 it cuts 22% and misses none; at 2.0
+# it cuts 83% but misses 14 (rejected). Ships as a validated
+# starting band, not calibrated; the next recheck re-judges it.
+ROUTE_GENERAL_MIN_WORTH = 1.0  # codex_worth at/above routes general
 ISSUE_READY_LOW_MAX = 0.40  # P(issue ready) below this flags the issue
 USER_IMPACT_MIN = 0.50  # min choice probability to act on impact
 # The user-facing matcher and the comment-text builders live in
@@ -769,7 +780,9 @@ def route_reviewers(
 
     Codex is LIVE: "security" is the pre-2.7.0 post rule,
     "general" posts the standalone @codex review trigger,
-    "none" posts nothing. The security scan's deep route is a
+    "worth-skip" (v2.8.0) records that the general tier was
+    withheld by the codex_worth gate, "none" posts nothing.
+    The security scan's deep route is a
     LIVE decision; its would-skip-standard route is SHADOW.
     Qodo and the optional-check depth are SHADOW: recorded,
     never enforced in this release. The mandatory check floor
@@ -830,6 +843,15 @@ def route_reviewers(
         codex, codex_reason = "none", "model unavailable: no scores to route on"
     elif trivial:
         codex, codex_reason = "none", "trivial: every signal present and low"
+    elif worth is not None and worth < ROUTE_GENERAL_MIN_WORTH:
+        # The worth gate applies only here: security, gated and
+        # abstained routes above are never worth-gated, and a
+        # missing worth falls through to general below.
+        codex, codex_reason = (
+            "worth-skip",
+            f"codex_worth {worth} below the general gate "
+            f"({ROUTE_GENERAL_MIN_WORTH}): no Codex post (v2.8.0)",
+        )
     else:
         codex, codex_reason = "general", "default: full reviewer stack"
     if gated:
@@ -883,6 +905,12 @@ def route_reviewers(
     return {
         "codex": codex,
         "codex_reason": codex_reason,
+        # v2.8.0, additive: why a general invocation did not post
+        # (dedupe). decide() cannot know; output/apply.py fills
+        # the real reason before the record persists. "none"
+        # means the invocation posted or the route was not
+        # general.
+        "codex_suppressed_reason": "none",
         "qodo": qodo,
         "qodo_reason": qodo_reason,
         "security_scan": scan,

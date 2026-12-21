@@ -36,6 +36,7 @@ from output.sticky import (
     find_marker,
     marker_body,
     match_user_facing_label,
+    routing_line,
 )
 from transport.api import (
     Gh,
@@ -1261,7 +1262,7 @@ def codex_mention_tests():
     _c = Checker()
     check = _c.check
 
-    check("version is 2.7.0", VERSION == "2.7.0")
+    check("version is 2.8.0", VERSION == "2.8.0")
     auth_hit = {
         "kind": "path",
         "match": "src/auth/login.ts",
@@ -2120,15 +2121,19 @@ def routing_tests():
         and r["security_scan"] == "would-skip-standard"
         and r["scan_skip_excluded"] is False,
     )
-    # Boundary: 11 diff lines is not trivial (cap is 10).
+    # Boundary: 11 diff lines is not trivial (cap is 10). The
+    # answers carry worth 0, so the v2.8.0 worth gate, not the
+    # general default, is what this PR lands on; Qodo still runs.
     d = decide(
         mk_bundle(files=[{"path": "src/label.ts", "additions": 11, "deletions": 0}]),
         plain,
         trivial_answers(),
     )
     check(
-        "trivial boundary: 11 lines routes to run",
-        d["routing"]["trivial"] is False and d["routing"]["codex"] == "general",
+        "trivial boundary: 11 lines not trivial, worth 0 worth-skips",
+        d["routing"]["trivial"] is False
+        and d["routing"]["codex"] == "worth-skip"
+        and d["routing"]["qodo"] == "run",
     )
     # Boundary: P(changes_behavior) at 0.10 is not below the bar.
     d = decide(
@@ -2161,7 +2166,9 @@ def routing_tests():
     )
 
     # --- missing signals fail toward RUN, never toward skip
-    a = trivial_answers()
+    # (worth set high so the worth gate is not the decider here:
+    # what is under test is the missing behavior signal).
+    a = trivial_answers(codex_worth={"type": "score", "score": 2.0})
     del a["answers"]["changes_behavior"]
     d = decide(mk_bundle(files=tiny), plain, a)
     check(
@@ -2268,6 +2275,79 @@ def routing_tests():
         and "full-test-suite" in d["routing"]["checks_adds"],
     )
 
+    # --- the v2.8.0 worth gate on the general Codex tier
+    # Below 1.0: worth-skip, recorded with the value; the gate
+    # touches Codex only (Qodo and the scan still run).
+    d = decide(
+        mk_bundle(), plain, mk_answers(codex_worth={"type": "score", "score": 0.5})
+    )
+    check(
+        "worth below 1.0 records worth-skip, qodo and scan still run",
+        d["routing"]["codex"] == "worth-skip"
+        and "0.5" in d["routing"]["codex_reason"]
+        and d["routing"]["signals"]["codex_worth"] == 0.5
+        and d["routing"]["qodo"] == "run"
+        and d["routing"]["security_scan"] == "standard"
+        and d["routing"]["codex_suppressed_reason"] == "none",
+    )
+    # Just below the line still skips; at the line it invokes.
+    d = decide(
+        mk_bundle(), plain, mk_answers(codex_worth={"type": "score", "score": 0.99})
+    )
+    check("worth 0.99 worth-skips", d["routing"]["codex"] == "worth-skip")
+    d = decide(
+        mk_bundle(), plain, mk_answers(codex_worth={"type": "score", "score": 1.0})
+    )
+    check("worth exactly 1.0 routes general", d["routing"]["codex"] == "general")
+    # (A missing worth routing to general is covered above by
+    # "missing codex_worth routes to run": the gate fails toward
+    # running, never toward skipping.)
+    # Security precedence beats the gate: a low-worth PR whose
+    # post rule fires still routes security, never worth-skip.
+    sec_low = mk_answers(
+        security_related={"type": "noul", "noul": 0.9},
+        security_category={
+            "type": "choice",
+            "choice": "auth",
+            "probabilities": {"auth": 0.9},
+        },
+        blast_radius={"type": "score", "score": 3.4},
+        codex_worth={"type": "score", "score": 0.0},
+    )
+    d = decide(mk_bundle(), plain, sec_low)
+    check(
+        "security precedence over the worth gate",
+        d["codex_post"] is True and d["routing"]["codex"] == "security",
+    )
+    # Gated classes beat the gate too: docs-only with low worth
+    # is still the gated outcome, not worth-skip.
+    d = decide(
+        mk_bundle(files=[{"path": "docs/x.md", "additions": 40, "deletions": 5}]),
+        plain,
+        mk_answers(codex_worth={"type": "score", "score": 0.0}),
+    )
+    check(
+        "gated class beats the worth gate",
+        d["routing"]["codex"] == "none"
+        and "gated class" in d["routing"]["codex_reason"],
+    )
+    # A pre-2.8.0 routing record (no worth-skip outcome, no
+    # suppression field) renders byte-identical to its v2.7.0
+    # routing line.
+    legacy_routing = {
+        "codex": "general",
+        "security_scan": "standard",
+        "qodo": "run",
+        "checks": "standard",
+        "checks_adds": [],
+    }
+    check(
+        "pre-2.8.0 routing record renders byte-identical",
+        routing_line(legacy_routing)
+        == "🧭 Routing: Codex **general** (live) · security scan standard"
+        " · Qodo run (shadow) · checks standard (shadow)",
+    )
+
     # --- scan never-skip exclusions beat the trivial class
     for path, label in [
         ("package.json", "manifest"),
@@ -2303,6 +2383,14 @@ def routing_tests():
         "sticky shows the routing line",
         "🧭 Routing:" in body and "security scan" in body,
     )
+    d = decide(
+        mk_bundle(), plain, mk_answers(codex_worth={"type": "score", "score": 0.5})
+    )
+    body = marker_body(state0, d, [], [], False)
+    check(
+        "sticky routing line names worth-skip",
+        "Codex **worth-skip** (live)" in body,
+    )
     legacy_d = {k: v for k, v in d.items() if k != "routing"}
     body = marker_body(state0, legacy_d, [], [], False)
     check(
@@ -2321,7 +2409,22 @@ def routing_tests():
         and bodies.count("@codex review") == 1
         and '"codex_general_posted":true' in bodies[-1]
         and '"routing"' in bodies[-1]
+        and '"codex_suppressed_reason":"none"' in bodies[-1]
         and "💬 Codex general review" in bodies[-1],
+    )
+    # Worth-skip at apply: no post of any kind, nothing claimed.
+    d_worth = decide(
+        mk_bundle(), plain, mk_answers(codex_worth={"type": "score", "score": 0.5})
+    )
+    gh = FakeGh2(comments=[])
+    out = apply_decision(gh, abundle, dict(d_worth))
+    bodies = [(p.get("body") or "") for p in gh.comment_posts]
+    check(
+        "worth-skip posts nothing at apply",
+        out["codex_general_posted_now"] is False
+        and out["codex_posted_now"] is False
+        and "@codex review" not in bodies
+        and '"codex":"worth-skip"' in bodies[-1],
     )
     # Second run: the persisted flag dedupes, no repost.
     state_done = {
@@ -2340,12 +2443,20 @@ def routing_tests():
         "general dedupe: second run does not repost",
         out["codex_general_posted_now"] is False and "@codex review" not in bodies,
     )
+    check(
+        "suppression reason recorded: already-posted",
+        d_gen["routing"]["codex_suppressed_reason"] == "already-posted",
+    )
     # A human @codex review mention dedupes too.
     gh = FakeGh2(comments=[{"user": {"login": "nichm"}, "body": "@codex review"}])
     out = apply_decision(gh, abundle, dict(d_gen))
     check(
         "human @codex review mention dedupes",
         out["codex_general_posted_now"] is False,
+    )
+    check(
+        "suppression reason recorded: human-mention",
+        d_gen["routing"]["codex_suppressed_reason"] == "human-mention",
     )
     # An existing Codex review (auto-review still on) is not doubled.
     codex_summary = [
@@ -2361,10 +2472,15 @@ def routing_tests():
     d_gen2 = decide(mk_bundle(), plain, mk_answers())
     gh = FakeGh2(comments=codex_summary)
     out = apply_decision(gh, abundle, d_gen2)
+    bodies = [(p.get("body") or "") for p in gh.comment_posts]
     check(
         "existing codex review is not doubled",
         out["codex_general_posted_now"] is False
         and d_gen2["codex_general_existing_review"] is True,
+    )
+    check(
+        "suppression reason recorded: existing-review",
+        '"codex_suppressed_reason":"existing-review"' in bodies[-1],
     )
     # Security precedence at apply: only the security standalone.
     d_sec = decide(mk_bundle(), plain, sec)
