@@ -132,6 +132,36 @@ class FakeGh2:
         return {}
 
 
+class FlakyGh:
+    """Gh stand-in whose get_all raises GhError a set number of
+    times before returning preset comments (v2.7.2 retry tests);
+    records label posts per issue number and comment posts like
+    FakeGh2."""
+
+    def __init__(self, comments=None, fail_times=0):
+        self.comments = comments or []
+        self.fail_times = fail_times
+        self.get_all_calls = 0
+        self.label_posts = {}
+        self.comment_posts = []
+
+    def get_all(self, path):
+        self.get_all_calls += 1
+        if self.get_all_calls <= self.fail_times:
+            raise GhError("boom")
+        return self.comments
+
+    def call(self, method, path, body=None, ok_missing=False):
+        if path.endswith("/labels"):
+            num = int(path.split("/")[-2])
+            self.label_posts[num] = body["labels"]
+            return {}
+        if path.endswith("/comments"):
+            self.comment_posts.append(body)
+            return {}
+        return {}
+
+
 def marker_comment(state):
     return {
         "id": 424242,

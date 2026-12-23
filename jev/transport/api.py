@@ -141,6 +141,35 @@ def call_jev(
     raise last
 
 
+GH_FETCH_ATTEMPTS = 3  # total attempts for a critical list fetch (v2.7.2)
+GH_FETCH_BACKOFF = 1.0  # base seconds; doubles per retry
+
+
+def get_all_with_retry(
+    gh, path, attempts=GH_FETCH_ATTEMPTS, backoff=GH_FETCH_BACKOFF, _sleep=None
+):
+    """gh.get_all with bounded retries (v2.7.2).
+
+    The PR comment history is on the apply path's critical path:
+    vetoes, both Codex dedupe scans and the marker all read it,
+    and a single transient failure used to abort the whole apply
+    (issue 53: no sticky, no labels, no Codex invocation, and the
+    job still concluded success). Three attempts at a 1s doubling
+    backoff ride out a blip for about 3 extra seconds worst case.
+    Raises GhError after the last attempt; the caller treats that
+    as an abort and surfaces it."""
+    sleep = _sleep if _sleep is not None else time.sleep
+    last = None
+    for i in range(max(1, attempts)):
+        try:
+            return gh.get_all(path)
+        except GhError as exc:
+            last = exc
+            if i + 1 < max(1, attempts):
+                sleep(backoff * (2**i))
+    raise last
+
+
 # GitHub REST client: the other half of this module.
 # Both clients are thin urllib wrappers with JSON in and
 # out, so they share one file.
