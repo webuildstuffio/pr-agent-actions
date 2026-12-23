@@ -1,16 +1,17 @@
-# jev-action v1.6.0 (2026-12-11)
+# jev-action v1.6.2 (2026-12-22)
 #
 # Composite-action packaging of the Jev PR tagging step (jev-tag
-# v2.7.0 logic). Wired repos load this action with `uses:` at a
+# v2.7.2 logic). Wired repos load this action with `uses:` at a
 # full 40-char commit SHA, served to the job's own GITHUB_TOKEN
 # under this repo's organization Actions access level; the
 # full-SHA pin is the integrity mechanism.
 #
-# v1.6.0 carries jev-tag v2.7.0: the routing release. Jev's
-# scores now route each PR (Codex general invocation live,
-# security scan deep route live, Qodo and check-depth routing
-# in shadow), and Decisions answers are validated at the
-# transport boundary. Packaging is unchanged from v1.0.0.
+# v1.6.2 carries jev-tag v2.7.2: the routing release as v1.6.0
+# carried it, plus the apply-abort fix (issue 53): the comment
+# history fetch on the apply path retries with bounded backoff,
+# and an apply that still aborts exits nonzero so the caller
+# posts the failed Jev tagging check instead of passing
+# silently. Packaging is unchanged from v1.0.0.
 # History: jev/README.md (Version history).
 name: Jev PR tagging
 description: >-

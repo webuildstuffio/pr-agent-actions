@@ -7,7 +7,6 @@ review level, and groups same-wave PRs. No I/O.
 Python 3 standard library only."""
 
 import re
-from datetime import datetime, timezone
 
 # Re-exports: run.py and the tests import these from here.
 from timeparse import parse_ts
@@ -36,7 +35,7 @@ SEC_MID = 0.40  # P(security) mid band
 
 # Step version (the marker schema stays jev-tag:v1).
 # History: jev/README.md, Version history.
-VERSION = "2.7.0"
+VERSION = "2.7.2"
 
 CLAUDE_ESCALATION_MODE = "record-only"
 CLAUDE_ESCALATION_COMMENT = (

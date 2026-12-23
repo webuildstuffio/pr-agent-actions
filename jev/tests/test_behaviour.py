@@ -42,6 +42,7 @@ from transport.api import (
     GhError,
     JevError,
     call_jev,
+    get_all_with_retry,
 )
 from transport.fetch import parse_linked_issue
 
@@ -49,6 +50,7 @@ from tests.scaffolding import (
     Checker,
     FakeGh,
     FakeGh2,
+    FlakyGh,
     RecGh,
     base_answers,
     base_bundle,
@@ -691,6 +693,63 @@ def apply_tests():
         "comments failure aborts writes",
         out["errors"] != [] and gh.label_posts == {} and gh.comment_posts == [],
     )
+    # v2.7.2 (issue 53): the comments fetch is retried before the
+    # apply gives up, and an abort is flagged on the record so
+    # run.main() can fail the step instead of concluding success.
+    flaky = FlakyGh(comments=[], fail_times=2)
+    got = get_all_with_retry(flaky, "/x", _sleep=lambda s: None)
+    check(
+        "comments fetch retries then succeeds",
+        got == [] and flaky.get_all_calls == 3,
+    )
+    dead = FlakyGh(comments=[], fail_times=99)
+    try:
+        get_all_with_retry(dead, "/x", _sleep=lambda s: None)
+        raised = False
+    except GhError:
+        raised = True
+    check(
+        "comments fetch raises after bounded retries",
+        raised and dead.get_all_calls == 3,
+    )
+    gh = FlakyGh(comments=[], fail_times=1)
+    out = apply_decision(gh, bundle, dict(d))
+    check(
+        "apply recovers from one transient comments failure",
+        out["aborted"] is False
+        and out["pr_added"] == ["P2", "type:bug"]
+        and gh.get_all_calls == 2,
+    )
+    gh = FlakyGh(comments=[], fail_times=99)
+    out = apply_decision(gh, bundle, dict(d))
+    check(
+        "apply abort is flagged after retries run out",
+        out["aborted"] is True
+        and out["errors"] != []
+        and gh.label_posts == {}
+        and gh.comment_posts == [],
+    )
+    out = apply_decision(FakeGh(), bundle, dict(d), comments=False)
+    check(
+        "caller-side comments failure flags the abort",
+        out["aborted"] is True and out["errors"] != [],
+    )
+    import run as run_mod
+
+    real_run = run_mod.run
+    try:
+        run_mod.run = lambda *a, **k: {
+            "applied": {"aborted": True, "errors": ["comments fetch failed"]}
+        }
+        rc_aborted = run_mod.main(["--repo", "o/r", "--pr", "7", "--mode", "apply"])
+        run_mod.run = lambda *a, **k: {"applied": {"aborted": False, "errors": []}}
+        rc_ok = run_mod.main(["--repo", "o/r", "--pr", "7", "--mode", "apply"])
+    finally:
+        run_mod.run = real_run
+    check(
+        "aborted apply exits nonzero, clean apply exits zero",
+        rc_aborted == 1 and rc_ok == 0,
+    )
     state5 = {
         "pr_applied": [],
         "issue_applied": ["P2"],
@@ -1261,7 +1320,7 @@ def codex_mention_tests():
     _c = Checker()
     check = _c.check
 
-    check("version is 2.7.0", VERSION == "2.7.0")
+    check("version is 2.7.2", VERSION == "2.7.2")
     auth_hit = {
         "kind": "path",
         "match": "src/auth/login.ts",

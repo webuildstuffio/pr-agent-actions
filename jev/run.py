@@ -42,6 +42,7 @@ from transport.api import (
     GhError,
     JevError,
     call_jev,
+    get_all_with_retry,
 )
 from transport.wave_search import find_wave_leader
 
@@ -136,9 +137,13 @@ def run(repo, pr_number, mode, workdir):
     if mode == "apply":
         # Fetch the comment history once: decide() needs the marker
         # state (self-applied labels are not a human floor) and
-        # apply_decision needs it for vetoes and dedupe.
+        # apply_decision needs it for vetoes and dedupe. Retried
+        # (v2.7.2, issue 53): one transient failure here used to
+        # abort the whole apply while the job concluded success.
         try:
-            comments = gh.get_all(f"/repos/{repo}/issues/{pr_number}/comments")
+            comments = get_all_with_retry(
+                gh, f"/repos/{repo}/issues/{pr_number}/comments"
+            )
             _, prior = find_marker(comments, [mention_login] if mention_login else ())
         except GhError as exc:
             comments = False
@@ -208,6 +213,21 @@ def main(argv=None):
                 json.dump(record, fh, indent=1, default=str)
         except OSError as exc:
             warn(f"record write failed: {exc}")
+    applied = record.get("applied") or {}
+    if applied.get("aborted"):
+        # v2.7.2 (issue 53): an aborted apply wrote nothing at
+        # all (no sticky, no labels, no Codex trigger), so plain
+        # success would hide a PR that got no review. The nonzero
+        # exit is the designed surface: the action contract (see
+        # action.yml) reads it as "the step could not do its job"
+        # and the caller posts the failed Jev tagging check. Every
+        # other handled failure stays fail-open, as before.
+        print(
+            "::error::jev-tag: apply aborted, nothing was written: "
+            + "; ".join(applied.get("errors") or []),
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
