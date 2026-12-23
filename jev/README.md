@@ -578,6 +578,15 @@ since v1.0.0.
   the marker carried no error field, so the weekly audit
   read the abstentions as model unavailable and the incident
   ran 3 days undetected.
+- v2.7.2 (2026-12-22): apply-abort visibility fix (issue 53,
+  found by the post-flip day-1 audit). The PR comment history
+  fetch on the apply path is retried with bounded backoff
+  (3 attempts, 1s doubling) in both places it happens, and an
+  apply that still cannot fetch it is flagged aborted on the
+  record and exits nonzero, so the caller posts the failed
+  Jev tagging check instead of the job concluding plain
+  success with nothing written (no sticky, no labels, no
+  Codex invocation). No decision, routing or marker change.
 
 ## Operating notes
 

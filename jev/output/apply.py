@@ -12,6 +12,7 @@ from core.decide import (
 )
 from transport.api import (
     GhError,
+    get_all_with_retry,
 )
 
 from output.sticky import (
@@ -43,18 +44,24 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
         "codex_posted_now": False,
         "codex_general_posted_now": False,
         "sticky_identity": "owner-pat" if mention_gh else "workflow-token",
+        "aborted": False,
         "errors": [],
     }
     if comments is False:
         # Vetoes and the Codex dedupe depend on the real comment
         # history; on retrieval failure, write nothing at all and
-        # let a later run retry with the actual marker.
+        # let a later run retry with the actual marker. The abort
+        # is flagged on the record: run.main() turns it into a
+        # nonzero exit, so the run cannot conclude plain success
+        # with nothing written (issue 53).
+        out["aborted"] = True
         out["errors"].append("comments fetch failed, apply aborted")
         return out
     if comments is None:
         try:
-            comments = gh.get_all(f"/repos/{repo}/issues/{pr_no}/comments")
+            comments = get_all_with_retry(gh, f"/repos/{repo}/issues/{pr_no}/comments")
         except GhError as exc:
+            out["aborted"] = True
             out["errors"].append(f"comments fetch failed, apply aborted: {exc}")
             return out
     marker_comment, state = find_marker(
