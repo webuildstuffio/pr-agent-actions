@@ -1,4 +1,4 @@
-# Qodo AI Code Suggestions v3.9.8
+# Qodo AI Code Suggestions v3.9.9
 # Inline code suggestions only — the highest-value, lowest-noise output.
 # All config lives in webuildstuffio/pr-agent-settings/.pr_agent.toml (global)
 # and per-repo .pr_agent.toml (overrides). This workflow is intentionally minimal.
@@ -30,6 +30,24 @@
 # /review and /describe available via manual /command in PR comments.
 #
 # CHANGELOG:
+# v3.9.9: (Dec 21 2026) pr-agent runtime stepped
+#          v0.48.0 -> v0.50.0 (pinned image digest
+#          548e894a, tag 0.50.0-github_action, upstream
+#          release commit e673a020). Buys configurable
+#          /improve failure comments (on by default),
+#          hunk-edge suggestions kept instead of
+#          dropped, and the action runner's fail-fast
+#          key check. Verified key-by-key against the
+#          fleet global .pr_agent.toml (config 1.1.0):
+#          no key renamed or removed, threshold and
+#          reflection-failure semantics byte-identical
+#          in the v0.50 source, and the new host-only
+#          restrictions bind repo-level files only.
+#          v0.51.0 deliberately NOT adopted (it ignores
+#          most [pr_code_suggestions] settings). v3.9.8
+#          exists only as pr-agent-actions' repo-local
+#          variant; this bump supersedes it in the
+#          template lineage.
 # v3.9.8: (Dec 17 2026) Manual workflow_dispatch runs now
 #          actually reach pr-agent. The upstream action
 #          runner (v0.48.0) dispatches only on pull_request,
@@ -425,7 +443,7 @@ jobs:
 
       - name: Run Qodo /improve
         if: github.event_name != 'workflow_dispatch'
-        uses: docker://pragent/pr-agent@sha256:80edef71baa3df28c129d858d4b53784abfc14704c235efb32b6c461d5399a6d # v0.48.0-github_action
+        uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # v0.50.0-github_action
         env:
           OPENROUTER__KEY: ${{ secrets.QODO_OPENROUTER_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -494,7 +512,7 @@ jobs:
             -e github_action_config.auto_improve \
             -e github_action_config.auto_review \
             -e github_action_config.auto_describe \
-            docker.io/pragent/pr-agent@sha256:80edef71baa3df28c129d858d4b53784abfc14704c235efb32b6c461d5399a6d \
+            docker.io/pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe \
             -m pr_agent.cli \
             --pr_url="${pr_url}" \
             --extra_config_url=/github/workspace/.pr_agent.global.toml \
