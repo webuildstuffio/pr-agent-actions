@@ -293,6 +293,16 @@ def apply_decision(gh, bundle, d, comments=None, mention_gh=None, mention_login=
             state[key] = round(float(d[key]), 3)
         else:
             state.pop(key, None)
+    # v2.7.1 additive marker field: the abstention's error class,
+    # same set-or-clear contract as the probability fields above,
+    # so a later healthy run clears a stale class instead of
+    # leaving the previous run's failure in the marker. The field
+    # lives only in the hidden marker; the sticky reads the class
+    # from the decision, not from state.
+    if d.get("jev_error_class"):
+        state["jev_error_class"] = d["jev_error_class"]
+    else:
+        state.pop("jev_error_class", None)
     if d.get("wave_sibling"):
         state["wave_sibling"] = d["wave_sibling"]
     state["runs"] = int(state.get("runs") or 0) + 1
