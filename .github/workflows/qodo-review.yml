@@ -560,7 +560,7 @@ jobs:
 
       - name: Tag PR
         id: jev
-        uses: webuildstuffio/pr-agent-actions/jev@dc49a97847db3f027de2cd9e42f0325dc96fe81e
+        uses: webuildstuffio/pr-agent-actions/jev@d85a4652edaa3c442aa85e9437aafbccb8c7f940
         with:
           pr-number: ${{ github.event.pull_request.number || env.TARGET_PR }}
           mode: ${{ vars.JEV_TAG_MODE || 'apply' }}
